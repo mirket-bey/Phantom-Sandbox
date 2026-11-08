@@ -134,6 +134,14 @@ class FakeManagerActivity : BaseActivity() {
 
                     toast(getString(R.string.set_location,latitude.toString(), longitude.toString()))
 
+                    val region = top.niunaijun.blackbox.fake.spoof.CountryCatalog.forPoint(latitude, longitude)
+                    if (region != null) {
+                        top.niunaijun.blackbox.fake.spoof.SpoofStore.setRegion(currentUserID(), region.id, "")
+                        toast("Region of this profile: " + region.name)
+                    } else {
+                        toast("This area is not supported yet, SIM and time zone stay as they are")
+                    }
+
                     loadAppList()
                 }
 

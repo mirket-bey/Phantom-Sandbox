@@ -91,7 +91,7 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
   public static class GetSubscriberId extends MethodHook {
     @Override
     protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-      return top.niunaijun.blackbox.fake.spoof.SpoofStore.get(BActivityThread.getUserId()).imsi();
+      String imsi = top.niunaijun.blackbox.fake.spoof.SpoofStore.get(BActivityThread.getUserId()).imsi(); return imsi != null ? imsi : method.invoke(who, args);
     }
   }
 

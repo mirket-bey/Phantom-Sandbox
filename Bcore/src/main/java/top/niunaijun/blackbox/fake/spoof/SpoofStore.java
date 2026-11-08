@@ -42,6 +42,44 @@ public final class SpoofStore {
         CACHE.remove(userId);
     }
 
+    /**
+     * Stores the region chosen by the user for a profile. Pass "" as countryId to clear it.
+     * Running apps of the profile keep the old values until they are restarted.
+     */
+    public static boolean setRegion(int userId, String countryId, String carrierId) {
+        if (userId < 0) return false;
+        String country = "";
+        String carrier = "";
+        CountryCatalog.Country c = CountryCatalog.get(countryId);
+        if (c != null) {
+            country = c.id;
+            CountryCatalog.Carrier chosen = c.carrier(carrierId);
+            carrier = chosen != null ? chosen.numeric : "";
+        }
+        File dir = BEnvironment.getUserDir(userId);
+        File file = new File(dir, "spoof.json");
+        try {
+            if (!dir.exists()) dir.mkdirs();
+            synchronized (SpoofStore.class) {
+                try (RandomAccessFile raf = new RandomAccessFile(new File(dir, "spoof.lock"), "rw");
+                     FileChannel ch = raf.getChannel();
+                     FileLock lock = ch.lock()) {
+                    SpoofConfig current = read(file);
+                    if (current == null) current = SpoofConfig.generate();
+                    SpoofConfig updated = current.withRegion(country, carrier);
+                    write(file, updated);
+                    CACHE.put(userId, updated);
+                }
+            }
+            android.util.Log.i(TAG, "Region of userId=" + userId + " set to country='" + country
+                    + "' carrier='" + CACHE.get(userId).carrierId + "'");
+            return true;
+        } catch (Exception e) {
+            Slog.e(TAG, "Could not store the region", e);
+            return false;
+        }
+    }
+
     private static SpoofConfig loadOrCreate(int userId) {
         File dir = BEnvironment.getUserDir(userId);
         File file = new File(dir, "spoof.json");
@@ -59,8 +97,8 @@ public final class SpoofStore {
                             + ", androidId=" + cfg.androidId.substring(0, 6) + "...");
                 } else if (cfg.migrated) {
                     write(file, cfg);
-                    android.util.Log.i(TAG, "Upgraded the identity file, template='" + cfg.templateId
-                            + "', userId=" + userId);
+                    android.util.Log.i(TAG, "Upgraded the identity file of userId=" + userId
+                            + ", template='" + cfg.templateId + "', country='" + cfg.countryId + "'");
                 }
                 return cfg;
             }

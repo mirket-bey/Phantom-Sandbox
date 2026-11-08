@@ -9,7 +9,9 @@ import java.security.SecureRandom;
 
 /** Fixed identity values that belong to one profile (virtual user). */
 public final class SpoofConfig {
-    public static final int VERSION = 3;
+    public static final int VERSION = 5;
+    /** Every profile starts in this region until the user picks another one on the map. */
+    public static final String DEFAULT_COUNTRY_ID = "gb";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SERIAL_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
 
@@ -19,8 +21,8 @@ public final class SpoofConfig {
     public final String meid;      // 14 hex, upper case
     public final String serial;
     public final String templateId; // "" means: no template, keep the real device
-    public final String countryId;  // key of CountryCatalog
-    public final String carrierId;  // MCC + MNC of one carrier of that country
+    public final String countryId;  // key of CountryCatalog, "" means: keep the real region
+    public final String carrierId;  // MCC + MNC of one carrier of that country, "" when no region
     public final String msin;       // 10 digits, subscriber part of the IMSI
     /** True when an older file was upgraded in memory and should be written back. */
     public final boolean migrated;
@@ -40,8 +42,9 @@ public final class SpoofConfig {
         this.migrated = migrated;
     }
 
+    /** A new identity in the default region. */
     public static SpoofConfig generate() {
-        CountryCatalog.Country country = CountryCatalog.random();
+        CountryCatalog.Country def = CountryCatalog.get(DEFAULT_COUNTRY_ID);
         return new SpoofConfig(
                 randomHex(8, false),
                 randomImei(),
@@ -49,10 +52,26 @@ public final class SpoofConfig {
                 randomHex(7, true),
                 randomSerial(10),
                 DeviceCatalog.pickIdForSdk(Build.VERSION.SDK_INT),
-                country.id,
-                country.randomCarrier().numeric,
+                def.id,
+                def.randomCarrier().numeric,
                 randomDigits(10),
                 false);
+    }
+
+    /**
+     * The same identity in another region. An empty or unknown country clears the region. Within the same
+     * country the current carrier is kept unless another valid one is requested.
+     */
+    public SpoofConfig withRegion(String newCountryId, String requestedCarrierId) {
+        CountryCatalog.Country c = CountryCatalog.get(newCountryId);
+        if (c == null) {
+            return new SpoofConfig(androidId, imei, imei2, meid, serial, templateId, "", "", msin, false);
+        }
+        CountryCatalog.Carrier carrier = c.carrier(requestedCarrierId);
+        if (carrier == null && c.id.equals(countryId)) carrier = c.carrier(carrierId);
+        if (carrier == null) carrier = c.randomCarrier();
+        return new SpoofConfig(androidId, imei, imei2, meid, serial, templateId, c.id, carrier.numeric,
+                msin, false);
     }
 
     /** The template of this profile, or null when none applies. */
@@ -69,8 +88,9 @@ public final class SpoofConfig {
         return c == null ? null : c.carrier(carrierId);
     }
 
-    /** IMSI = MCC + MNC + MSIN, 15 digits in total. */
+    /** IMSI = MCC + MNC + MSIN (15 digits), or null when no region is chosen. */
     public String imsi() {
+        if (carrierId.isEmpty()) return null;
         int need = 15 - carrierId.length();
         return carrierId + msin.substring(0, need);
     }
@@ -103,6 +123,7 @@ public final class SpoofConfig {
         }
         // Keep the identity of old files, only add or repair the newer parts.
         boolean migrated = false;
+        int version = o.optInt("version", 1);
 
         String t = o.has("templateId") ? o.optString("templateId", "") : null;
         if (t == null || (!t.isEmpty() && DeviceCatalog.get(t) == null)) {
@@ -110,22 +131,33 @@ public final class SpoofConfig {
             migrated = true;
         }
 
-        CountryCatalog.Country country = CountryCatalog.get(o.optString("countryId", ""));
+        String countryId = o.optString("countryId", "");
+        String carrierId = o.optString("carrierId", "");
+        // Version 3 and older assigned a random country, which was never a choice of the user.
+        CountryCatalog.Country country = version < 4 ? null : CountryCatalog.get(countryId);
+        if (country == null && version < 5) {
+            country = CountryCatalog.get(DEFAULT_COUNTRY_ID);
+            migrated = true;
+        }
         if (country == null) {
-            country = CountryCatalog.random();
-            migrated = true;
+            // Cleared on purpose (version 5 or newer): keep the real region.
+            if (!countryId.isEmpty() || !carrierId.isEmpty()) migrated = true;
+            countryId = "";
+            carrierId = "";
+        } else {
+            countryId = country.id;
+            if (country.carrier(carrierId) == null) {
+                carrierId = country.randomCarrier().numeric;
+                migrated = true;
+            }
         }
-        String carrier = o.optString("carrierId", "");
-        if (country.carrier(carrier) == null) {
-            carrier = country.randomCarrier().numeric;
-            migrated = true;
-        }
+
         String msin = o.optString("msin", "");
         if (!msin.matches("\\d{10}")) {
             msin = randomDigits(10);
             migrated = true;
         }
-        return new SpoofConfig(a, i1, i2, m, s, t, country.id, carrier, msin, migrated);
+        return new SpoofConfig(a, i1, i2, m, s, t, countryId, carrierId, msin, migrated);
     }
 
     private static String randomDigits(int n) {

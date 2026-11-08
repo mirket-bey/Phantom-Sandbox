@@ -358,6 +358,7 @@ public class BActivityThread extends IBActivityThread.Stub {
   }
 
   public synchronized void handleBindApplication(String packageName, String processName) {
+        top.niunaijun.blackbox.fake.spoof.BuildSpoofer.apply(BActivityThread.getUserId());
     if (isInit())
       return;
     try {

@@ -131,10 +131,34 @@ bool disableResourceLoading(JNIEnv *env, jclass clazz) {
     return true;
 }
 
+extern "C" void spoof_set_props(const char **kv, int pairs);
+
+void setBuildProps(JNIEnv *env, jclass clazz, jobjectArray array) {
+    if (array == nullptr) return;
+    jsize len = env->GetArrayLength(array);
+    int pairs = len / 2;
+    if (pairs <= 0) return;
+    int n = pairs * 2;
+    const char **kv = new const char *[n];
+    jstring *refs = new jstring[n];
+    for (int i = 0; i < n; ++i) {
+        refs[i] = (jstring) env->GetObjectArrayElement(array, i);
+        kv[i] = refs[i] != nullptr ? env->GetStringUTFChars(refs[i], nullptr) : nullptr;
+    }
+    spoof_set_props(kv, pairs);
+    for (int i = 0; i < n; ++i) {
+        if (kv[i] != nullptr) env->ReleaseStringUTFChars(refs[i], kv[i]);
+        if (refs[i] != nullptr) env->DeleteLocalRef(refs[i]);
+    }
+    delete[] kv;
+    delete[] refs;
+}
+
 static JNINativeMethod gMethods[] = {
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
         {"hideXposed", "()V",                                     (void *) hideXposed},
+        {"setBuildProps", "([Ljava/lang/String;)V",               (void *) setBuildProps},
         {"addIORule",  "(Ljava/lang/String;Ljava/lang/String;)V", (void *) addIORule},
         {"enableIO",   "()V",                                     (void *) enableIO},
         {"init",       "(I)V",                                    (void *) init},

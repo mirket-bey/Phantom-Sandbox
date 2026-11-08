@@ -33,6 +33,7 @@ public class NativeCore {
     public static native void addIORule(String targetPath, String relocatePath);
 
     public static native void hideXposed();
+    public static native void setBuildProps(String[] keysAndValues);
 
     public static native boolean disableHiddenApi();
     

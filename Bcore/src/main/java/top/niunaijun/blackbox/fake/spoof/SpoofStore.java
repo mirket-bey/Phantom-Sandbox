@@ -59,8 +59,8 @@ public final class SpoofStore {
                             + ", androidId=" + cfg.androidId.substring(0, 6) + "...");
                 } else if (cfg.migrated) {
                     write(file, cfg);
-                    android.util.Log.i(TAG, "Added device template '" + cfg.templateId
-                            + "' to the identity of userId=" + userId);
+                    android.util.Log.i(TAG, "Upgraded the identity file, template='" + cfg.templateId
+                            + "', userId=" + userId);
                 }
                 return cfg;
             }

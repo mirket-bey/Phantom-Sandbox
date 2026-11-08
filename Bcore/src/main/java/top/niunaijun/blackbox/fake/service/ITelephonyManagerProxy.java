@@ -91,7 +91,7 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
   public static class GetSubscriberId extends MethodHook {
     @Override
     protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-      return Md5Utils.md5(BlackBoxCore.getHostPkg());
+      return top.niunaijun.blackbox.fake.spoof.SpoofStore.get(BActivityThread.getUserId()).imsi();
     }
   }
 
@@ -134,6 +134,16 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
       } catch (Throwable e) {
         return null;
       }
+    }
+  }
+
+  @ProxyMethod("getNetworkCountryIsoForPhone")
+  public static class GetNetworkCountryIsoForPhone extends MethodHook {
+    @Override
+    protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+      top.niunaijun.blackbox.fake.spoof.CountryCatalog.Country c =
+          top.niunaijun.blackbox.fake.spoof.SpoofStore.get(BActivityThread.getUserId()).country();
+      return c != null ? c.id : method.invoke(who, args);
     }
   }
 

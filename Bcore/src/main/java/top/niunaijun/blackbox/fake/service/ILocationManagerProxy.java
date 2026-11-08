@@ -224,4 +224,58 @@ public class ILocationManagerProxy extends BinderInvocationStub {
             return 0;
         }
     }
+
+    // These listeners deliver the real position (NMEA) or real satellite data, so while a fake position
+    // is active nothing is registered and the call simply reports success.
+    @top.niunaijun.blackbox.fake.hook.ProxyMethods({
+            "registerGnssNmeaCallback", "addGnssMeasurementsListener",
+            "addGnssNavigationMessageListener", "registerGnssAntennaInfoListener"})
+    public static class SwallowGnssListeners extends MethodHook {
+
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (BLocationManager.isFakeLocationEnable()) {
+                return true;
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    // Android 12 and newer register listeners with registerLocationListener instead of requestLocationUpdates.
+    @top.niunaijun.blackbox.fake.hook.ProxyMethods({"registerLocationListener"})
+    public static class RegisterLocationListener extends MethodHook {
+
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (BLocationManager.isFakeLocationEnable() && args != null) {
+                for (Object arg : args) {
+                    if (arg instanceof IInterface) {
+                        BLocationManager.get().requestLocationUpdates(((IInterface) arg).asBinder());
+                        return null;
+                    }
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @top.niunaijun.blackbox.fake.hook.ProxyMethods({"unregisterLocationListener"})
+    public static class UnregisterLocationListener extends MethodHook {
+
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args != null) {
+                for (Object arg : args) {
+                    if (arg instanceof IInterface) {
+                        BLocationManager.get().removeUpdates(((IInterface) arg).asBinder());
+                    }
+                }
+            }
+            try {
+                return method.invoke(who, args);
+            } catch (Throwable t) {
+                return null; // the listener was only known to the fake location service
+            }
+        }
+    }
 }

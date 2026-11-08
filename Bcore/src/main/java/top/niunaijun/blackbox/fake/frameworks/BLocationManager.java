@@ -19,6 +19,8 @@ public class BLocationManager extends BlackManager<IBLocationManagerService> {
     public static final int CLOSE_MODE = 0;
     public static final int GLOBAL_MODE = 1;
     public static final int OWN_MODE = 2;
+    /** No spot chosen yet: follows the region of the profile. */
+    public static final int DEFAULT_MODE = 3;
 
     public static BLocationManager get() {
         return sLocationManager;
@@ -30,7 +32,13 @@ public class BLocationManager extends BlackManager<IBLocationManagerService> {
     }
 
     public static boolean isFakeLocationEnable() {
-        return get().getPattern(BActivityThread.getUserId(), BActivityThread.getAppPackageName()) != CLOSE_MODE;
+        int userId = BActivityThread.getUserId();
+        String pkg = BActivityThread.getAppPackageName();
+        if (get().getPattern(userId, pkg) == CLOSE_MODE) {
+            return false;
+        }
+        // Without a position to hand out, the real location is kept instead of failing on a null value.
+        return get().getLocation(userId, pkg) != null;
     }
 
     public static void disableFakeLocation(int userId,String pkg){

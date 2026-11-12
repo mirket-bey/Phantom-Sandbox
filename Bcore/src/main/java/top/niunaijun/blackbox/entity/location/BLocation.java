@@ -1,11 +1,14 @@
-
 package top.niunaijun.blackbox.entity.location;
 
 import android.location.Location;
 import android.location.LocationManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.os.Parcelable;
+import android.os.SystemClock;
+
+import java.util.Random;
 
 
 public class BLocation implements Parcelable {
@@ -16,10 +19,6 @@ public class BLocation implements Parcelable {
     private float mSpeed = 0.0f;
     private float mBearing = 0.0f;
     private float mAccuracy = 0.0f;
-
-
-
-
 
     @Override
     public int describeContents() {
@@ -53,12 +52,13 @@ public class BLocation implements Parcelable {
     }
 
     public BLocation(Parcel in) {
+        // Same order as writeToParcel
         this.mLatitude = in.readDouble();
         this.mLongitude = in.readDouble();
         this.mAltitude = in.readDouble();
-        this.mAccuracy = in.readFloat();
         this.mSpeed = in.readFloat();
         this.mBearing = in.readFloat();
+        this.mAccuracy = in.readFloat();
     }
 
     public boolean isEmpty() {
@@ -89,17 +89,75 @@ public class BLocation implements Parcelable {
                 '}';
     }
 
+    /**
+     * Slowly drifting error like a real receiver has: successive fixes stay close to each other, so
+     * the speed an app computes from two fixes matches the speed we report. One state per process.
+     */
+    private static final class Drift {
+        private static final Random RANDOM = new Random();
+        private static final double ALTITUDE_BASE = 30 + RANDOM.nextDouble() * 20; // placeholder, no terrain data
+        private static double east;  // meters
+        private static double north; // meters
+        private static double accuracy = 5 + RANDOM.nextDouble() * 4;
+
+        static synchronized double[] nextOffset() {
+            east = 0.95 * east + RANDOM.nextGaussian() * 0.4;
+            north = 0.95 * north + RANDOM.nextGaussian() * 0.4;
+            return new double[]{east, north};
+        }
+
+        static synchronized float nextAccuracy() {
+            accuracy += (6 - accuracy) * 0.1 + RANDOM.nextGaussian() * 0.3;
+            accuracy = Math.max(3, Math.min(15, accuracy));
+            return (float) accuracy;
+        }
+
+        static synchronized double nextAltitude() {
+            return ALTITUDE_BASE + RANDOM.nextGaussian() * 0.4;
+        }
+
+        static synchronized float restingSpeed() {
+            return (float) Math.min(0.3, Math.abs(RANDOM.nextGaussian()) * 0.12);
+        }
+
+        static synchronized int satellites() {
+            return 7 + RANDOM.nextInt(6);
+        }
+    }
+
     public Location convert2SystemLocation() {
+        double[] offset = Drift.nextOffset();
+        double lat = mLatitude + offset[1] / 111320.0;
+        double lon = mLongitude + offset[0] / (111320.0 * Math.cos(Math.toRadians(mLatitude)));
+
         Location location = new Location(LocationManager.GPS_PROVIDER);
-        location.setLatitude(mLatitude);
-        location.setLongitude(mLongitude);
-        location.setSpeed(mSpeed);
-        location.setBearing(mBearing);
-        location.setAccuracy(40f);
+        location.setLatitude(lat);
+        location.setLongitude(lon);
+
+        float accuracy = mAccuracy > 0 ? mAccuracy : Drift.nextAccuracy();
+        location.setAccuracy(accuracy);
+        location.setAltitude(mAltitude != 0 ? mAltitude : Drift.nextAltitude());
+
+        float speed = mSpeed > 0 ? mSpeed : Drift.restingSpeed();
+        location.setSpeed(speed);
+        // A receiver reports no bearing while it stands still
+        if (mBearing != 0 && speed > 0.5f) {
+            location.setBearing(mBearing);
+        }
+
         location.setTime(System.currentTimeMillis());
+        location.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            location.setVerticalAccuracyMeters(accuracy * 1.2f);
+            location.setSpeedAccuracyMetersPerSecond(0.3f + Drift.restingSpeed());
+            if (location.hasBearing()) {
+                location.setBearingAccuracyDegrees(10f);
+            }
+        }
+
         Bundle extraBundle = new Bundle();
-        
-        int satelliteCount = 10;
+        int satelliteCount = Drift.satellites();
         extraBundle.putInt("satellites", satelliteCount);
         extraBundle.putInt("satellitesvalue", satelliteCount);
         location.setExtras(extraBundle);

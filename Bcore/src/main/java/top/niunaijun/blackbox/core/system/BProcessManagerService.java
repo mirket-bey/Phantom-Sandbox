@@ -94,6 +94,7 @@ public class BProcessManagerService implements ISystemService {
                 app = null;
             } else {
                 app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+                top.niunaijun.blackbox.fake.spoof.TunnelManager.onProcessStarted(userId);
             }
         }
         return app;
@@ -200,6 +201,15 @@ public class BProcessManagerService implements ISystemService {
                 }
             }
             mPidsSelfLocked.remove(record);
+
+            boolean hasMoreProcesses = false;
+            for (ProcessRecord p : mPidsSelfLocked) {
+                if (p.userId == record.userId) {
+                    hasMoreProcesses = true;
+                    break;
+                }
+            }
+            top.niunaijun.blackbox.fake.spoof.TunnelManager.onProcessDied(record.userId, hasMoreProcesses);
 
             removeProc(record);
             BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);

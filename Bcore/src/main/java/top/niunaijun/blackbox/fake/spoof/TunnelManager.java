@@ -37,6 +37,12 @@ public final class TunnelManager {
     /** Call after a process dies. hasMoreProcesses: whether the profile still has other processes running. */
     public static void onProcessDied(int userId, boolean hasMoreProcesses) {
         if (hasMoreProcesses) return;
+        // Cancel any shutdown already scheduled for this profile before scheduling a new one,
+        // otherwise two near-simultaneous process deaths each queue their own timer and both fire.
+        ScheduledFuture<?> previous = PENDING_SHUTDOWN.remove(userId);
+        if (previous != null) {
+            previous.cancel(false);
+        }
         ScheduledFuture<?> future = SCHEDULER.schedule(() -> stop(userId),
                 TunnelConfig.IDLE_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
         PENDING_SHUTDOWN.put(userId, future);

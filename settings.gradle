@@ -32,3 +32,4 @@ include ':app'
 include(":black-reflection")
 include(":compiler")
 include ':Bcore'
+include ':libbox'

@@ -1,0 +1,8 @@
+// Prebuilt-AAR wrapper module for the sing-box libbox library.
+// AGP refuses direct local .aar dependencies inside a library module
+// (Bcore builds an AAR itself), so the AAR is exposed as a project module
+// instead. The AAR is built from official sagernet/sing-box v1.14.4 source
+// with minimal tags -- see CLAUDE.md "libbox.aar: DONE" for the exact
+// gomobile command used to (re)build it.
+configurations.maybeCreate("default")
+artifacts.add("default", file('libbox.aar'))

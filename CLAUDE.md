@@ -203,10 +203,10 @@ from the user:
   near-simultaneous process deaths each scheduling their own 30s timer,
   firing twice) was found and fixed — `onProcessDied` now cancels any
   previously scheduled shutdown before scheduling a new one.
-  **`start()`/`stop()` bodies are still just log lines — no real tunnel
-  exists yet.** This is the next thing to fill in.
+  `start()`/`stop()` now drive real sing-box tunnels (see "Sing-box tunnel"
+  section below) — this plumbing was verified live on the phone on 2026-11-17.
 
-### Next step: sing-box
+### Building the sing-box dependency (background for the section below)
 - **No official prebuilt Android AAR exists.** `sagernet/sing-box`'s
   `libbox` must be compiled from source via Go + `gomobile` + the Android
   NDK (confirmed by reading the upstream build scripts and a NekoBoxForAndroid
@@ -270,13 +270,55 @@ from the user:
 - Remaining big chunk in the slim .so is `sagernet/cronet-go`, which libbox
   imports unconditionally — not yet worth cutting.
 
-### Next step after the AAR: drive sing-box from TunnelManager
-- libbox API entry points (see SFA for reference usage): `new BoxService`,
-  `Libbox().newBoxService(config, platformInterface)`, config built from
-  JSON (sing-box option schema). Design: per-profile SOCKS5 inbound on
-  `127.0.0.1:<port>` + outbound per `TunnelConfig.mode`; then the native
-  `connect()`/`getaddrinfo()` hook that routes virtual-app traffic into
-  the profile's local port.
+### Sing-box tunnel: WIRED AND TESTED on real device (2026-11-17)
+- v1.14 libbox has **no BoxService API anymore** (older notes here were stale).
+  Current integration pattern (copied from SFA's `bg/BoxService.kt`):
+  one in-process `CommandServer(handler, platformInterface)` per tunnel +
+  `startOrReloadService(configJSON, OverrideOptions)`. Each CommandServer owns
+  its own `daemon.StartedService`, so **N profiles = N concurrent sing-box
+  instances in one process** — no subprocess trick needed.
+- Classes added (`fake/spoof/`): `SingBoxTunnel` (one profile's box:
+  Libbox.setup once → availablePort → JSON config → CommandServer),
+  `LibboxStubPlatformInterface` (no-TUN/no-shell stubs for the 26-method
+  PlatformInterface), `TunnelStore` (reads optional `tunnel.json` from the
+  profile dir — behavior lives separately from spoof.json, as decided).
+  `TunnelManager` now starts/stops real tunnels on a single background
+  scheduler thread (never call libbox from its own Go callback threads).
+- `TunnelConfig` gained `customProxyUrl` (socks/socks5/http/https URL →
+  sing-box outbound; other link types like ss://vmess:// rejected until the
+  fallback-list feature parses them). Modes: NONE=no tunnel,
+  CUSTOM_PROXY=parsed proxy, TOR=currently falls back to direct w/ warning.
+- **libbox nil-deref trap (cost an hour, remember this):** the Go-side
+  `platformInterfaceWrapper.FindConnectionOwner`/`LookupUser` dereference the
+  Java return value **without a null check** — returning `null` from those
+  Java stubs SIGSEGVs the whole box on the first real connection (curl saw it
+  as "proxy closed connection", no logcat trace; the panic only lands in
+  `files/singbox/working/CrashReport-Phantom.log`). Always return an
+  empty-but-valid `ConnectionOwner`/`PlatformUser` (with non-null empty
+  iterators for `androidPackageNames`/`groups`). `readWIFIState` is the one
+  that does null-check properly.
+- v1.14 config schema gotchas hit so far: socks **inbound** has no `version`
+  or `udp` fields anymore (always SOCKS5, UDP rides via UoT); socks
+  *outbound* keeps `version`. TLS on outbounds is the object form
+  `"tls": {"enabled": true}`.
+- **Verified end-to-end on the Xiaomi (profile 0, GPSTest as the trigger
+  app):** `tunnel.json {"mode":"CUSTOM_PROXY","customProxyUrl":"socks://127.0.0.1:10800"}`
+  → launch virtual app → "SOCKS5 on 127.0.0.1:38000" → `adb forward
+  tcp:13999 tcp:38000` + a local SOCKS5 test server on the PC reached via
+  `adb reverse tcp:10800 tcp:17080` → curl through it returned HTTP 200 and
+  the proxy server logged the CONNECT. Idle shutdown also verified live:
+  close the virtual app → port disappears ~30s later.
+- Test-harness gotchas: `adb forward`/`reverse` rules die when the device
+  list changes — re-add them after reconnects, and remember a dead tunnel
+  looks like "proxy closed connection" through a live forward. On this
+  Xiaomi, screen-off freezes things within a minute —
+  `adb shell svc power stayon true` before tunnel tests.
+- Still TODO in this area: sing-box log capture (its own logs go to the
+  CommandClient log stream, not logcat; crash file path above is the only
+  current window), TOR outbound (tor-android), fallback proxy list
+  (opt-in + warning, never default, per the standing rule), TunnelConfig
+  write-side + settings UI, then the native `connect()`/`getaddrinfo()`
+  hook that moves virtual-app traffic into the profile's port automatically.
     It builds **two** AARs: `libbox.aar` (androidapi 24) and `libbox-legacy.aar`
     (androidapi 21, no naive outbound) — project minSdk is 21, so both may be
     needed. NDK 29.0.13846066 works (script prefers 28.0.13004108 but falls

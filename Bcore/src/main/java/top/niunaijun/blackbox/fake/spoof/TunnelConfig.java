@@ -22,23 +22,30 @@ public final class TunnelConfig {
     public final Mode mode;
     public final int torMaxCircuits;
     public final String proxyListUrl;
+    /** Proxy used in CUSTOM_PROXY mode: socks://, socks5://, http:// or https:// URL. */
+    public final String customProxyUrl;
 
-    private TunnelConfig(Mode mode, int torMaxCircuits, String proxyListUrl) {
+    private TunnelConfig(Mode mode, int torMaxCircuits, String proxyListUrl, String customProxyUrl) {
         this.mode = mode;
         this.torMaxCircuits = torMaxCircuits;
         this.proxyListUrl = proxyListUrl;
+        this.customProxyUrl = customProxyUrl;
     }
 
     public static TunnelConfig defaultConfig() {
-        return new TunnelConfig(Mode.NONE, DEFAULT_TOR_MAX_CIRCUITS, DEFAULT_PROXY_LIST_URL);
+        return new TunnelConfig(Mode.NONE, DEFAULT_TOR_MAX_CIRCUITS, DEFAULT_PROXY_LIST_URL, "");
     }
 
     public TunnelConfig withMode(Mode newMode) {
-        return new TunnelConfig(newMode, torMaxCircuits, proxyListUrl);
+        return new TunnelConfig(newMode, torMaxCircuits, proxyListUrl, customProxyUrl);
     }
 
     public TunnelConfig withProxyListUrl(String url) {
-        return new TunnelConfig(mode, torMaxCircuits, url == null ? "" : url);
+        return new TunnelConfig(mode, torMaxCircuits, url == null ? "" : url, customProxyUrl);
+    }
+
+    public TunnelConfig withCustomProxyUrl(String url) {
+        return new TunnelConfig(mode, torMaxCircuits, proxyListUrl, url == null ? "" : url);
     }
 
     public JSONObject toJson() throws JSONException {
@@ -47,6 +54,7 @@ public final class TunnelConfig {
         o.put("mode", mode.name());
         o.put("torMaxCircuits", torMaxCircuits);
         o.put("proxyListUrl", proxyListUrl);
+        o.put("customProxyUrl", customProxyUrl);
         return o;
     }
 
@@ -60,6 +68,7 @@ public final class TunnelConfig {
         int circuits = o.optInt("torMaxCircuits", DEFAULT_TOR_MAX_CIRCUITS);
         if (circuits <= 0) circuits = DEFAULT_TOR_MAX_CIRCUITS;
         String proxyListUrl = o.optString("proxyListUrl", DEFAULT_PROXY_LIST_URL);
-        return new TunnelConfig(mode, circuits, proxyListUrl);
+        String customProxyUrl = o.optString("customProxyUrl", "");
+        return new TunnelConfig(mode, circuits, proxyListUrl, customProxyUrl);
     }
 }

@@ -11,15 +11,19 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Starts/stops a profile's tunnel based on whether any of its virtual processes are running.
- * start()/stop() are placeholders for now: no Tor or proxy connection exists yet. This class only
- * gets the timing right (idle shutdown after TunnelConfig.IDLE_SHUTDOWN_MILLIS) so the real
- * connection code can be dropped in later without redesigning the lifecycle.
+ * The tunnel itself is a {@link SingBoxTunnel} (in-process sing-box with a local SOCKS5
+ * inbound). All libbox/Go calls are funnelled through one background thread so callers on
+ * binder threads never block on them and we never call into libbox from a libbox callback
+ * thread. Mode/parameters come from {@link TunnelConfig}; NONE means no tunnel at all.
  */
 public final class TunnelManager {
     private static final String TAG = "TunnelManager";
     private static final ScheduledExecutorService SCHEDULER = Executors.newSingleThreadScheduledExecutor();
     private static final Map<Integer, ScheduledFuture<?>> PENDING_SHUTDOWN = new ConcurrentHashMap<>();
+    /** Profiles with an active or starting tunnel. */
     private static final Map<Integer, Boolean> ACTIVE = new ConcurrentHashMap<>();
+    /** Started tunnels, keyed by profile. Absent while a start is still in flight. */
+    private static final Map<Integer, SingBoxTunnel> RUNNING = new ConcurrentHashMap<>();
 
     private TunnelManager() {}
 
@@ -29,9 +33,25 @@ public final class TunnelManager {
         if (pending != null) {
             pending.cancel(false);
         }
-        if (!Boolean.TRUE.equals(ACTIVE.get(userId))) {
-            start(userId);
+        if (ACTIVE.putIfAbsent(userId, Boolean.TRUE) != null) {
+            return; // already running or starting
         }
+        TunnelConfig cfg = configFor(userId);
+        if (cfg.mode == TunnelConfig.Mode.NONE) {
+            ACTIVE.remove(userId);
+            Log.i(TAG, "Tunnel mode is NONE for userId=" + userId + ", no tunnel started");
+            return;
+        }
+        SCHEDULER.execute(() -> {
+            SingBoxTunnel tunnel = new SingBoxTunnel(userId);
+            try {
+                tunnel.start(cfg);
+                RUNNING.put(userId, tunnel);
+            } catch (Exception e) {
+                ACTIVE.remove(userId);
+                Log.e(TAG, "Failed to start tunnel for userId=" + userId + " (mode=" + cfg.mode + ")", e);
+            }
+        });
     }
 
     /** Call after a process dies. hasMoreProcesses: whether the profile still has other processes running. */
@@ -48,16 +68,31 @@ public final class TunnelManager {
         PENDING_SHUTDOWN.put(userId, future);
     }
 
-    private static void start(int userId) {
-        TunnelConfig cfg = TunnelConfig.defaultConfig(); // TODO: read the profile's own choice once settings exist
-        ACTIVE.put(userId, true);
-        Log.i(TAG, "Tunnel requested for userId=" + userId + ", mode=" + cfg.mode
-                + " (placeholder: no real tunnel started yet)");
+    /**
+     * Called when the sing-box core itself asks for the tunnel to go down (from a Go callback
+     * thread). Queue the teardown instead of stopping inline — never call libbox back from its
+     * own callback thread.
+     */
+    static void onTunnelRequestedStop(int userId) {
+        SCHEDULER.execute(() -> stopNow(userId));
     }
 
     private static void stop(int userId) {
         PENDING_SHUTDOWN.remove(userId);
-        ACTIVE.put(userId, false);
-        Log.i(TAG, "Idle timeout reached for userId=" + userId + ", stopping the tunnel (placeholder)");
+        stopNow(userId);
+    }
+
+    private static void stopNow(int userId) {
+        ACTIVE.remove(userId);
+        SingBoxTunnel tunnel = RUNNING.remove(userId);
+        if (tunnel == null) {
+            return; // nothing was running (or start failed / already stopped)
+        }
+        tunnel.stop();
+    }
+
+    /** The profile's tunnel settings, from tunnel.json (defaults to NONE when absent). */
+    private static TunnelConfig configFor(int userId) {
+        return TunnelStore.get(userId);
     }
 }

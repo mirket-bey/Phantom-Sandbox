@@ -30,6 +30,9 @@ public class NativeCore {
 
     public static native void enableIO();
 
+    /** Install the per-profile net bridge (connect() hook) in THIS process; virtual apps only. */
+    public static native void enableNetBridge(String stateFilePath);
+
     public static native void addIORule(String targetPath, String relocatePath);
 
     public static native void hideXposed();

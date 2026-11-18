@@ -12,6 +12,7 @@
 #include <Hook/FileSystemHook.h>
 #include <Hook/BinderHook.h>
 #include <Hook/DexFileHook.h>
+#include <Hook/NetBridge.h>
 #include <Hook/RuntimeHook.h>
 #include "Utils/HexDump.h"
 #include "hidden_api.h"
@@ -113,6 +114,14 @@ void enableIO(JNIEnv *env, jclass clazz) {
     nativeHook(env);
 }
 
+void enableNetBridge(JNIEnv *env, jclass clazz, jstring path) {
+    ALOGD("set enableNetBridge");
+    if (path == nullptr) return;
+    const char *chars = env->GetStringUTFChars(path, JNI_FALSE);
+    NetBridge::init(chars);
+    env->ReleaseStringUTFChars(path, chars);
+}
+
 bool disableHiddenApi(JNIEnv *env, jclass clazz) {
     ALOGD("set disableHiddenApi");
     if(!disable_hidden_api(env)){
@@ -161,6 +170,7 @@ static JNINativeMethod gMethods[] = {
         {"setBuildProps", "([Ljava/lang/String;)V",               (void *) setBuildProps},
         {"addIORule",  "(Ljava/lang/String;Ljava/lang/String;)V", (void *) addIORule},
         {"enableIO",   "()V",                                     (void *) enableIO},
+        {"enableNetBridge","(Ljava/lang/String;)V",               (void *) enableNetBridge},
         {"init",       "(I)V",                                    (void *) init},
 };
 

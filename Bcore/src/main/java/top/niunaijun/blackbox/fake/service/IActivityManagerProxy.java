@@ -44,6 +44,7 @@ import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 import top.niunaijun.blackbox.fake.hook.ScanClass;
 import top.niunaijun.blackbox.fake.service.base.PkgMethodProxy;
+import top.niunaijun.blackbox.fake.service.base.ValueMethodProxy;
 import top.niunaijun.blackbox.fake.service.context.providers.ContentProviderStub;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.proxy.record.ProxyBroadcastRecord;
@@ -99,6 +100,12 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         addMethodHook(new PkgMethodProxy("getAppStartMode"));
         addMethodHook(new PkgMethodProxy("setAppLockedVerifying"));
         addMethodHook(new PkgMethodProxy("reportJunkFromApp"));
+        // updateServiceGroup(IServiceConnection, …) reprioritizes an already-bound service.
+        // The real AMS rejects it ("Could not find connection for BinderProxy@…") because the
+        // IServiceConnection we virtualize is unknown to it. The return value is advisory, and
+        // Gecko/Fenix calls it for its child processes and MOZ_CRASHes on ANY JNI exception —
+        // so answer with success and never let the exception reach the app.
+        addMethodHook(new ValueMethodProxy("updateServiceGroup", true));
     }
 
     @Override
@@ -123,8 +130,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 return null; 
             }
         } catch (Exception e) {
-            Slog.e(TAG, "ActivityManager invoke: Unexpected error in " + method.getName(), e);
-            return super.invoke(proxy, method, args);
+            // NOTE: must NOT call super.invoke() again here — the same call would fail the same
+            // way and rethrow into the app (that rethrow is what turned a benign AMS
+            // IllegalArgumentException into a Gecko MOZ_CRASH, see updateServiceGroup above).
+            String methodName = method.getName();
+            Slog.e(TAG, "ActivityManager invoke: error in " + methodName + ", returning safe default", e);
+            if (methodName.startsWith("stop") || methodName.startsWith("unbind")) {
+                return true;
+            } else if (methodName.startsWith("start") || methodName.startsWith("bind")) {
+                return false;
+            }
+            return null;
         }
     }
 

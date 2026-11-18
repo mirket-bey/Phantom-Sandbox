@@ -86,7 +86,7 @@ final class SingBoxTunnel implements CommandServerHandler {
         return socksPort;
     }
 
-    synchronized void start(TunnelConfig cfg) throws Exception {
+    synchronized void start(TunnelConfig cfg, String torUser, String torPass) throws Exception {
         if (commandServer != null) {
             // TunnelManager tracks lifecycle state; arriving here while running means a race
             // between a process start and a pending shutdown. Treat as success, don't double-start.
@@ -95,7 +95,7 @@ final class SingBoxTunnel implements CommandServerHandler {
         }
         ensureLibboxSetup();
         int port = Libbox.availablePort(BASE_PORT + userId * PORTS_PER_PROFILE);
-        String config = buildConfig(port, cfg);
+        String config = buildConfig(port, cfg, torUser, torPass);
 
         CommandServer server = new CommandServer(this, new LibboxStubPlatformInterface());
         server.start();
@@ -133,7 +133,7 @@ final class SingBoxTunnel implements CommandServerHandler {
     }
 
     /** Builds a sing-box JSON config: one SOCKS5 inbound, one outbound from the profile mode. */
-    static String buildConfig(int socksPort, TunnelConfig cfg) throws JSONException {
+    static String buildConfig(int socksPort, TunnelConfig cfg, String torUser, String torPass) throws JSONException {
         JSONObject log = new JSONObject();
         log.put("level", "warning");
 
@@ -145,11 +145,23 @@ final class SingBoxTunnel implements CommandServerHandler {
         socksIn.put("listen", "127.0.0.1");
         socksIn.put("listen_port", socksPort);
 
+        // Second listener on the pure IPv6 loopback. Dual-stack apps (Firefox) open real
+        // IPV6_V6ONLY=1 sockets; the kernel rejects IPv4-mapped destinations (::ffff:127.0.0.1)
+        // on those with EAFNOSUPPORT, so NetBridge connects v6 sockets to [::1]:<port> instead.
+        // Different bind address = different kernel socket, so no bind conflict with the v4
+        // listener on the same port.
+        JSONObject socksIn6 = new JSONObject();
+        socksIn6.put("type", "socks");
+        socksIn6.put("tag", "socks-in6");
+        socksIn6.put("listen", "::1");
+        socksIn6.put("listen_port", socksPort);
+
         JSONArray inbounds = new JSONArray();
         inbounds.put(socksIn);
+        inbounds.put(socksIn6);
 
         JSONArray outbounds = new JSONArray();
-        outbounds.put(buildOutbound(cfg));
+        outbounds.put(buildOutbound(cfg, torUser, torPass));
 
         JSONObject root = new JSONObject();
         root.put("log", log);
@@ -158,15 +170,32 @@ final class SingBoxTunnel implements CommandServerHandler {
         return root.toString();
     }
 
-    private static JSONObject buildOutbound(TunnelConfig cfg) throws JSONException {
+    private static JSONObject buildOutbound(TunnelConfig cfg, String torUser, String torPass) throws JSONException {
         switch (cfg.mode) {
             case CUSTOM_PROXY:
                 return parseProxyUrl(cfg.customProxyUrl);
-            case TOR:
-                // Falls back to direct until the Tor library is integrated, so a TOR profile
-                // still gets a listening SOCKS port instead of a dead tunnel.
-                Log.w(TAG, "TOR mode not integrated yet, using direct outbound");
-                return directOutbound();
+            case TOR: {
+                if (torUser == null || torPass == null) {
+                    // Should not happen: TunnelManager always supplies credentials for TOR
+                    // mode. Direct fallback would silently un-anonymize a privacy profile,
+                    // so fail the start instead.
+                    throw new JSONException("TOR mode requested without daemon credentials");
+                }
+                // The shared TorDaemon's loopback SOCKS. Distinct username/password per
+                // profile -> tor's IsolateSOCKSAuth builds separate circuits per profile
+                // (separate exit IPs). While tor is still bootstrapping, connections to
+                // this port wait inside tor or fail per-attempt; sing-box keeps working
+                // once bootstrap completes, no restart needed.
+                JSONObject tor = new JSONObject();
+                tor.put("type", "socks");
+                tor.put("tag", "out");
+                tor.put("server", "127.0.0.1");
+                tor.put("server_port", TorDaemon.SOCKS_PORT);
+                tor.put("version", "5");
+                tor.put("username", torUser);
+                tor.put("password", torPass);
+                return tor;
+            }
             case NONE:
             default:
                 return directOutbound();

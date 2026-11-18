@@ -6,6 +6,15 @@ LOCAL_SRC_FILES := Dobby/$(TARGET_ARCH_ABI)/libdobby.a
 include $(PREBUILT_STATIC_LIBRARY)
 
 include $(CLEAR_VARS)
+LOCAL_MODULE := phantotor
+LOCAL_SRC_FILES := Tor/PhantomTor.c
+LOCAL_LDLIBS := -llog -ldl
+# NOTE: no LOCAL_SHARED_LIBRARIES on libtor on purpose -- libtor.so is shipped via
+# jniLibs and resolved at runtime with dlopen/dlsym (see Tor/PhantomTor.c); a link-time
+# prebuilt dep would bake this machine's absolute path into DT_NEEDED and fail on device.
+include $(BUILD_SHARED_LIBRARY)
+
+include $(CLEAR_VARS)
 LOCAL_MODULE := xdl
 LOCAL_CXXFLAGS := -std=c++11 -fno-exceptions -fno-rtti
 LOCAL_EXPORT_C_INCLUDES:=$(LOCAL_PATH)
@@ -42,6 +51,7 @@ Hook/VMClassLoaderHook.cpp \
 Hook/UnixFileSystemHook.cpp \
 Hook/BinderHook.cpp \
 Hook/BaseHook.cpp \
+Hook/NetBridge.cpp \
 JniHook/JniHook.cpp
 
 LOCAL_C_INCLUDES += $(LOCAL_PATH)

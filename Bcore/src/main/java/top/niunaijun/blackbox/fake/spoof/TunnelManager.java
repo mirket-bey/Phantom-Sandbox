@@ -9,6 +9,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import top.niunaijun.blackbox.BlackBoxCore;
+
 /**
  * Starts/stops a profile's tunnel based on whether any of its virtual processes are running.
  * The tunnel itself is a {@link SingBoxTunnel} (in-process sing-box with a local SOCKS5
@@ -24,6 +26,13 @@ public final class TunnelManager {
     private static final Map<Integer, Boolean> ACTIVE = new ConcurrentHashMap<>();
     /** Started tunnels, keyed by profile. Absent while a start is still in flight. */
     private static final Map<Integer, SingBoxTunnel> RUNNING = new ConcurrentHashMap<>();
+    /**
+     * Profiles currently holding a Tor slot (i.e. their tunnel runs in TOR mode). The
+     * size of this map is the device-wide Tor concurrency the product design caps at
+     * TunnelConfig.DEFAULT_TOR_MAX_CIRCUITS: a single device running many parallel Tor
+     * circuits/instances is itself a fingerprintable signal.
+     */
+    private static final Map<Integer, Boolean> TOR_PROFILES = new ConcurrentHashMap<>();
 
     private TunnelManager() {}
 
@@ -42,16 +51,56 @@ public final class TunnelManager {
             Log.i(TAG, "Tunnel mode is NONE for userId=" + userId + ", no tunnel started");
             return;
         }
+        boolean wantsTor = cfg.mode == TunnelConfig.Mode.TOR;
+        if (wantsTor && !reserveTorSlot(userId, cfg.torMaxCircuits)) {
+            ACTIVE.remove(userId);
+            Log.e(TAG, "Tor slot cap (" + cfg.torMaxCircuits + ") already used by other profiles;"
+                    + " not starting tunnel for userId=" + userId
+                    + " — traffic deliberately does NOT silently fall back to direct");
+            TunnelState.write(userId, TunnelState.State.FAILED, -1);
+            return;
+        }
+        // Tell any already-started virtual processes (NetBridge hook) that a tunnel is coming;
+        // their blocked connect() calls proceed once the state flips to READY below.
+        TunnelState.write(userId, TunnelState.State.STARTING, -1);
         SCHEDULER.execute(() -> {
             SingBoxTunnel tunnel = new SingBoxTunnel(userId);
             try {
-                tunnel.start(cfg);
+                String torUser = null, torPass = null;
+                if (wantsTor) {
+                    TorDaemon.ensureRunning(BlackBoxCore.getContext());
+                    // Stable distinct credentials per profile -> isolated circuits/exit IPs.
+                    torUser = "phantom" + userId;
+                    torPass = SpoofStore.get(userId).androidId;
+                }
+                tunnel.start(cfg, torUser, torPass);
                 RUNNING.put(userId, tunnel);
+                TunnelState.write(userId, TunnelState.State.READY, tunnel.getSocksPort());
             } catch (Exception e) {
                 ACTIVE.remove(userId);
+                if (wantsTor) {
+                    releaseTorSlot(userId);
+                }
                 Log.e(TAG, "Failed to start tunnel for userId=" + userId + " (mode=" + cfg.mode + ")", e);
+                TunnelState.write(userId, TunnelState.State.FAILED, -1);
             }
         });
+    }
+
+    /** True if a Tor slot was taken (at most maxActive profiles may use Tor concurrently). */
+    private static synchronized boolean reserveTorSlot(int userId, int maxActive) {
+        if (TOR_PROFILES.size() >= maxActive) {
+            return false;
+        }
+        TOR_PROFILES.put(userId, Boolean.TRUE);
+        return true;
+    }
+
+    private static synchronized void releaseTorSlot(int userId) {
+        TOR_PROFILES.remove(userId);
+        if (TOR_PROFILES.isEmpty()) {
+            TorDaemon.shutdown(BlackBoxCore.getContext());
+        }
     }
 
     /** Call after a process dies. hasMoreProcesses: whether the profile still has other processes running. */
@@ -85,10 +134,16 @@ public final class TunnelManager {
     private static void stopNow(int userId) {
         ACTIVE.remove(userId);
         SingBoxTunnel tunnel = RUNNING.remove(userId);
-        if (tunnel == null) {
-            return; // nothing was running (or start failed / already stopped)
+        if (tunnel != null) {
+            tunnel.stop();
         }
-        tunnel.stop();
+        if (TOR_PROFILES.remove(userId) != null && TOR_PROFILES.isEmpty()) {
+            // Last Tor profile left: bring the shared daemon down (its process exits).
+            TorDaemon.shutdown(BlackBoxCore.getContext());
+        }
+        // Virtual processes that outlive the tunnel (shouldn't normally happen) must see
+        // OFF and fail closed rather than keep waiting on a dead port.
+        TunnelState.write(userId, TunnelState.State.OFF, -1);
     }
 
     /** The profile's tunnel settings, from tunnel.json (defaults to NONE when absent). */

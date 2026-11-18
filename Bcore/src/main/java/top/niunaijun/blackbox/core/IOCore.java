@@ -137,6 +137,11 @@ public class IOCore {
                 
                 rule.put("/sdcard", external.getAbsolutePath());
                 rule.put(String.format("/storage/emulated/%d", systemUserId), external.getAbsolutePath());
+                // /storage/self is the modern per-app bind alias for the same emulated tree.
+                // Without a rule for it, an app that spells the path explicitly instead of
+                // going through Context would write straight to the host's real storage and
+                // bypass per-profile isolation.
+                rule.put("/storage/self", external.getAbsolutePath());
 
                 blackRule.add("/sdcard/Pictures");
                 blackRule.add(String.format("/storage/emulated/%d/Pictures", systemUserId));

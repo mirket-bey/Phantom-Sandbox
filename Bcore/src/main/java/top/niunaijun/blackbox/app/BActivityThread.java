@@ -409,6 +409,20 @@ public class BActivityThread extends IBActivityThread.Stub {
     assert packageContext != null;
     IOCore.get().enableRedirect(packageContext);
 
+    // Per-profile network bridge (v1): route this virtual app's TCP traffic through the
+    // profile's tunnel SOCKS port. Only profiles that WANT a tunnel get hooks installed;
+    // mode NONE means direct, by design. Never kill the bind over a bridge failure.
+    try {
+      top.niunaijun.blackbox.fake.spoof.TunnelConfig bridgeCfg =
+          top.niunaijun.blackbox.fake.spoof.TunnelStore.get(getUserId());
+      if (bridgeCfg.mode != top.niunaijun.blackbox.fake.spoof.TunnelConfig.Mode.NONE) {
+        NativeCore.enableNetBridge(
+            top.niunaijun.blackbox.fake.spoof.TunnelState.fileFor(getUserId()).getAbsolutePath());
+      }
+    } catch (Throwable t) {
+      android.util.Log.e(TAG, "net bridge install failed", t);
+    }
+
     AppBindData bindData = new AppBindData();
     bindData.appInfo = applicationInfo;
     bindData.processName = processName;

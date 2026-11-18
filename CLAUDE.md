@@ -165,6 +165,18 @@ was explicitly refused earlier — don't reopen it.
   backgrounding, since process-start hooks only fire on a real process start.
   Useful inspection command:
   `adb shell run-as top.niunaijun.blackbox cat ./blackbox/data/user/<N>/spoof.json`.
+- **Gradle native-build cache trap (bit us 2026-11-18):** after editing C++
+  under `Bcore/src/main/cpp`, a plain `assembleDebug` can package a STALE
+  `libblackbox.so` — the `copyDebugJniLibs*`/merge tasks get restored from the
+  build cache and never look at the freshly rebuilt object, and `:app`'s
+  packaging then sees "up to date". Symptoms: code changes demonstrably
+  missing on-device despite "BUILD SUCCESSFUL". Reliable sequence:
+  `./gradlew :Bcore:clean` → `./gradlew :app:assembleDebug --no-build-cache
+  --rerun-tasks`; then VERIFY by mtime/size of
+  `Bcore/build/intermediates/cxx/.../obj/local/<abi>/libblackbox.so` AND the
+  APK before installing. Also: never pipe the build through `| tail` in an
+  `&&` chain — the pipeline's exit code becomes tail's, so a compile FAILURE
+  silently proceeds to `adb install` of the previous APK.
 
 ## In progress right now: the network layer
 
@@ -287,7 +299,52 @@ from the user:
 - `TunnelConfig` gained `customProxyUrl` (socks/socks5/http/https URL →
   sing-box outbound; other link types like ss://vmess:// rejected until the
   fallback-list feature parses them). Modes: NONE=no tunnel,
-  CUSTOM_PROXY=parsed proxy, TOR=currently falls back to direct w/ warning.
+  CUSTOM_PROXY=parsed proxy, TOR=routes through the embedded Tor daemon
+  (see "Tor daemon" section below).
+
+### Tor daemon: WIRED AND TESTED on real device (2026-11-17)
+- Tor is embedded as a **prebuilt binary**: Briar's reproducible-build
+  tor-android jar provides `libtor.so` (tor **0.4.8.14**, vendored in `Bcore`
+  jniLibs); our own code on top is only `Bcore/src/main/cpp/Tor/PhantomTor.c`
+  (JNI bridge → `libphantotor.so`) + `PhantomTorService.java` +
+  `TorDaemon.java`. Tor's library API = one instance per process, no
+  in-process shutdown, so the daemon lives in its own `:phantom_tor` process
+  (start = startService, stop = the service kills its own process). `TorDaemon`
+  (running in `:black`) starts/stops it via intent **class name string** — a
+  class literal would run PhantomTorService's static initializer
+  (`System.loadLibrary("phantotor")`) in the caller process, which must never
+  have tor loaded.
+- One shared daemon serves all TOR profiles: `SocksPort
+  127.0.0.1:39050 IsolateSOCKSAuth` → per-profile circuits/exit IPs (creds:
+  user `phantom<userId>`, pass = profile androidId). sing-box TOR outbound =
+  socks5 to 39050 with those creds. `TunnelManager` enforces
+  `DEFAULT_TOR_MAX_CIRCUITS` device-wide; profiles past the cap get NO tunnel
+  rather than a silent direct fallback.
+- **Entry-point name trap (already paid for once, see comment in
+  PhantomTor.c):** tor 0.4.8's embed API is `tor_run_main(cfg)`; `tor_main()`
+  is the classic CLI wrapper — passing the cfg struct to it makes tor treat
+  the pointer as argc and abort in `size_mul_check` (malloc.c assert). If
+  `files/tor/tor.log` shows that assert, check its mtime first — stale
+  entries from pre-fix APKs linger (log is append-only).
+- **Verified end-to-end on the Xiaomi (profile 0, GPSTest trigger,
+  2026-11-17 17:16):** tap virtual app → `TorDaemon: start requested` →
+  `PhantomTor: tor_run_main starting (15 args)` → sing-box SOCKS5 inbound
+  127.0.0.1:38000 → `adb forward tcp:13999 tcp:38000` → curl returned HTTP
+  200 with exit IP 192.42.116.58 (Tor exit block) vs direct 78.169.x.x;
+  repeat request reused the same exit (circuit reuse). Idle shutdown:
+  force-stop virtual app → `TorDaemon: stop requested` ~30s later,
+  `:phantom_tor` process gone, proxy closes new connections.
+- Test path notes: `am start-service` on PhantomTorService from shell is
+  refused ("Requires permission not exported from uid") — drive it the real
+  way: profile `tunnel.json {"mode":"TOR",...}` + launch a virtual app.
+  Virtual GPSTest runs as its own `com.android.gpstest` process →
+  `am force-stop com.android.gpstest` is the kill lever.
+- Test-harness gotchas hit this session: `run-as pkg sh -c '...'` with
+  nested quoting misbehaves on this MIUI (files appear to exist then vanish
+  between commands) — use `adb exec-out run-as pkg <tool> <args>` per command
+  instead; and `run-as` cannot read `/proc/net/tcp` (SELinux) — empty output
+  there does NOT mean no listener, verify sockets functionally (adb forward +
+  curl).
 - **libbox nil-deref trap (cost an hour, remember this):** the Go-side
   `platformInterfaceWrapper.FindConnectionOwner`/`LookupUser` dereference the
   Java return value **without a null check** — returning `null` from those
@@ -315,10 +372,11 @@ from the user:
   `adb shell svc power stayon true` before tunnel tests.
 - Still TODO in this area: sing-box log capture (its own logs go to the
   CommandClient log stream, not logcat; crash file path above is the only
-  current window), TOR outbound (tor-android), fallback proxy list
+  current window), ~~TOR outbound~~ (done — see "Tor daemon" above), fallback proxy list
   (opt-in + warning, never default, per the standing rule), TunnelConfig
-  write-side + settings UI, then the native `connect()`/`getaddrinfo()`
-  hook that moves virtual-app traffic into the profile's port automatically.
+  write-side + settings UI, then the native hook that moves virtual-app
+  traffic into the profile's port (the `connect()` bridge is **v1 DONE** —
+  see "Per-profile net bridge" below; `getaddrinfo()`/DNS-through-tunnel still open).
     It builds **two** AARs: `libbox.aar` (androidapi 24) and `libbox-legacy.aar`
     (androidapi 21, no naive outbound) — project minSdk is 21, so both may be
     needed. NDK 29.0.13846066 works (script prefers 28.0.13004108 but falls
@@ -326,18 +384,124 @@ from the user:
   - Note: in Claude Code's bash sessions `ANDROID_HOME` may still show
     `/opt/android-sdk`; harmless — sing-box's `build_shared.FindSDK()` falls
     back to `~/Android/Sdk` (which has `licenses/android-sdk-license`).
-- After `libbox.aar` exists: add it as a local AAR dependency (likely a
-  `flatDir` repo + `implementation` on the file, or a new Gradle module),
-  design a per-profile SOCKS5 inbound (`127.0.0.1:<port per profile>`) with
-  an outbound selected by `TunnelConfig.mode` (direct passthrough for `NONE`,
-  a Tor-capable outbound once a Tor library is chosen for `TOR`, user-picked
-  proxy for `CUSTOM_PROXY`), wire that into `TunnelManager.start()`/`stop()`,
-  **then** (separate, later step) add the native `connect()`/`getaddrinfo()`
-  hook that actually routes a virtual app's traffic into its profile's local
-  port — sing-box running standalone has to work first.
-- Tor library choice not yet made; `tor-android` (Guardian Project) was
-  the leading candidate discussed (over Arti/Rust) but nothing's been added
-  to Gradle yet.
+- Tor library choice: made and shipped as of 2026-11-17 — vendored prebuilt
+  `libtor.so` (tor 0.4.8.14, from Briar's reproducible-build tor-android
+  jar) + our thin JNI bridge; see "Tor daemon" section above. (Chosen over
+  Arti/Rust.) sha256 of the vendored `Bcore/src/main/jniLibs/*/libtor.so`:
+  arm64-v8a `9aa3a500bc3edd495cd33c61fd65d536f49b92692e16f6e23e3ada44e76a94a9`,
+  armeabi-v7a `7f5c070366b9147dbacf8c9b3d19bcafac6ec2e66f1f57da1cf0870cf8be0e95`
+  (recorded locally 2026-11-17; TODO verify — cross-check against Briar's
+  published tor-android build checksums, not done yet).
+
+### Per-profile net bridge (v1): WIRED AND TESTED on real device (2026-11-18)
+- This is the piece that actually moves a **virtual app's** traffic into its
+  profile's sing-box port — before it, the tunnel existed but nothing used it.
+- **Native side** (`cpp/Hook/NetBridge.{h,cpp}`, compiled into libblackbox.so):
+  Dobby+xdl hooks on libc `connect`/`socket`/`close`/`send`/`sendto`, installed
+  ONLY in virtual-app processes (never host/`:black`/`:phantom_tor`). TCP gets
+  an inline SOCKS5 CONNECT to the profile port; loopback/non-INET
+  bypasses (also what makes our own proxy connect recursion-safe); UDP/53 and
+  loopback pass through; other UDP gets ECONNREFUSED on purpose (QUIC → TCP
+  fallback). Every internal socket op uses the saved `orig_*` pointers.
+  The proxy sockaddr's family is chosen from the app socket's real family
+  (`getsockname`) — not from the address the app passed — and `::ffff:a.b.c.d`
+  on a v4 socket is unwrapped to plain v4 (ATYP=1) before the SOCKS CONNECT.
+  `SingBoxTunnel` therefore binds the inbound on BOTH `127.0.0.1` and `::1`
+  (same port; Firefox opens real `IPV6_V6ONLY=1` sockets, on which the kernel
+  rejects v4-mapped loopback with EAFNOSUPPORT).
+- **Dangling-stack-frame bug (found the hard way, 2026-11-18):** the proxy
+  sockaddr structs were declared INSIDE the if/else that fills them while
+  `proxy_addr` was consumed after the branch closed — a read of a dead stack
+  frame. "Worked" in Instagram by luck; Firefox reached the same code after a
+  printf had reused the frame and handed the kernel `sin_family=0` →
+  `EAFNOSUPPORT` flood. Diagnosed by dumping the sockaddr bytes right before
+  `connect()` (fam=0) plus a raw-syscall retry from a freshly created socket
+  (same 97 → ruled out trampoline/kernel theories). Structs now hoisted to
+  function scope; debug probes removed. Lesson: when a syscall returns an
+  "impossible" errno, dump the exact bytes the kernel will copy before
+  theorizing.
+- **Install point**: `BActivityThread.handleBindApplication`, right after the
+  IO redirect — only when the profile's `TunnelConfig.mode != NONE` (a NONE
+  profile gets zero hooks = direct, by design). JNI entry:
+  `NativeCore.enableNetBridge(stateFilePath)`.
+- **Cross-process signaling** = state file `blackbox/system/bridge-<userId>.json`
+  (`{"state":"starting|ready|failed|off","port":N,...}`); single writer
+  TunnelManager via `TunnelState` (atomic tmp+fsync+rename), native reader
+  caches on mtime (250 ms). "Never existed yet" = wait (write-race window);
+  "seen then deleted" = OFF.
+- **Fail-closed policy** (v1): `connect()` blocks up to 90 s waiting for READY
+  (Tor bootstrap is slow); FAILED/OFF/timeout → `ENETUNREACH`, never a silent
+  direct fallback. Policy constants at the top of NetBridge.cpp with
+  `TODO(settings)` — the wait-vs-fail choice belongs in the future settings UI.
+- **Verified on the Xiaomi (profile 0, virtual Instagram, 2026-11-17/18)**:
+  every virtual process (main + `:fbns`) logs `net bridge enabled` →
+  `redirected <fb-edge-ip>:443 via profile tunnel :38000`; login screen loads
+  over the tunnel; `adb forward` + curl through :38000 showed exit 185.129.61.10
+  (Tor exit) vs real 78.169.145.100. Wait-then-proceed behavior observed during
+  bootstrap (`tunnel not ready, holding connect open`), NONE mode confirmed
+  hook-free (control test). Handshake failures now log an explicit reason
+  string (errno gets clobbered between the failed syscall and the log line —
+  that's what the old misleading `Invalid argument` flood was).
+- **Browser-level proof (2026-11-18):** virtual Firefox on the TOR profile
+  browses normally through the bridge; whatismyip.com rendered
+  **185.183.157.214** (Tor exit) while the phone's real IP is 78.169.145.100,
+  and the page itself + all subresources logged `redirected <ip>:443 via
+  profile tunnel :38000`. `IPv6: Not Detected` on the page = expected (Tor
+  exits have no v6; see v1 gaps). IP-blocking sites (whatismyipaddress.com,
+  2ip.io, ip.sb) refusing is normal Tor-exit behavior, not a bridge bug.
+- **Firefox/Fenix engine fixes made to get there** (both in the BlackBox
+  Binder layer, useful for any other heavy app):
+  1. `IRoleManagerProxy` (NEW, `fake/service/`, registered under
+     `BuildCompat.isQ()`): `isRoleHeld`/`isRoleHeldAsUser` → `false`. Fenix's
+     `Browsers.isDefaultBrowser` asks the real system RoleManager whether the
+     virtual package holds the BROWSER role; the real service rejects the
+     (package, host-uid) pair with `SecurityException: Package ... does not
+     belong to <hostUid>` and Fenix crashes at launch. A sandboxed app never
+     holds a real role → canned false. This is the same shape of bug the old
+     (dead) `AndroidIdProxy` notes describe — expect it wherever an app asks
+     a system service to validate its own package identity.
+  2. `IActivityManagerProxy`: `ValueMethodProxy("updateServiceGroup", true)`
+     + the catch-all in `invoke()` no longer re-throws into the app (it used
+     to call `super.invoke` again in the error path, re-raising the original
+     exception; now logs and returns a safe default). Gecko calls
+     `updateServiceGroup` for its child processes and **MOZ_CRASHes on ANY
+     JNI exception** ("Could not find connection for BinderProxy…" from the
+     real AMS killed the content process mid-page-load). Crash forensics tip:
+     Fenix minidumps' sibling `.extra` file has the Java stack as plain text.
+  - Residual experiment to clean up: a `user.js` remains in the sandboxed
+    Firefox profile (`files/mozilla/kgyhflfq.default/user.js`, backup attempt
+    at files/userjs.bak failed on run-as perms, still in place) that disables
+    Gecko's content sandbox and pins fission=false/processCount=1. It was NOT
+    the fix (updateServiceGroup was), but fission=false may be load-bearing
+    for stability — binary-search it before deleting.
+- **Test-app reality check** (cost time, remember): **Termux** under BlackBox:
+  TOR mode → its ~50MB bootstrap download dies over Tor; NONE mode → bootstrap
+  succeeds but `exec()` of the extracted binaries is Permission denied — W^X
+  applies by the HOST's targetSdk (BlackBox targets 35), while real Termux
+  (targetSdk 28) is grandfathered. Unfixable without root; don't use Termux as
+  a sandbox test app. Instagram (native app) and Firefox (hardest engine) are
+  the two working heavy-app benchmarks now.
+- **MIUI test-harness gotcha:** `adb shell input text` DROPS characters
+  (dots, colons, random letters) on this device's IME — verify every typed
+  value with a screenshot before pressing Enter, and prefer tapping results
+  over typing URLs. Google TR-consent-wall also hides the "my ip" instant card
+  for cookie-less sessions; use whatismyip.com for IP display instead.
+- **v1 known gaps (deliberate, also in code comments):** DNS leaks (Java
+  `InetAddress` resolves via netd's unix socket, bypassing the hook; UDP/53 is
+  passed through) → v2 = fake-IP `getaddrinfo()` hook + DNS through the tunnel;
+  non-DNS UDP dropped → `TODO(udp)` SOCKS5 UDP-Associate (UoT) — we do NOT want
+  UDP dropped forever; PURE-IPv6 destinations handed over as ATYP=4 and most
+  Tor exits have no IPv6 → those connections fail (v4-mapped `::ffff:x` is
+  correctly unwrapped to ATYP=1 v4 first); sing-box inbound has no auth (any
+  local app could use a profile's port) → v2 password, hook already speaks
+  RFC1929, state file has the `user`/`pass` fields ready.
+- Also added: `IOCore` rule for `/storage/self` (modern per-app alias of the
+  emulated tree) — without it an app spelling that path explicitly bypassed
+  per-profile external-storage isolation. Per-profile `Android/data` +
+  `Android/media` + `Android/obb` redirection itself was already built into
+  the engine (`blackbox/storage/emulated/<userId>/` under the host's external
+  files dir) and verified on-device (`.../Android/data/org.mozilla.firefox`
+  etc.). Symlinks are NOT an option on non-rooted Android (FUSE rejects them).
 
 ## Deprioritized / not started (in order roughly discussed)
 

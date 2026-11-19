@@ -435,8 +435,9 @@ from the user:
   current window), ~~TOR outbound~~ (done — see "Tor daemon" above), fallback proxy list
   (opt-in + warning, never default, per the standing rule), TunnelConfig
   write-side + settings UI, then the native hook that moves virtual-app
-  traffic into the profile's port (the `connect()` bridge is **v1 DONE** —
-  see "Per-profile net bridge" below; `getaddrinfo()`/DNS-through-tunnel still open).
+  traffic into the profile's port (the `connect()` bridge is **v1 DONE** and
+  `getaddrinfo()` fake-IP DNS-through-tunnel **v2 DONE** — see "Per-profile net
+  bridge" below; remaining DNS classes: netd/dnsproxyd + Cronet raw UDP/53).
     It builds **two** AARs: `libbox.aar` (androidapi 24) and `libbox-legacy.aar`
     (androidapi 21, no naive outbound) — project minSdk is 21, so both may be
     needed. NDK 29.0.13846066 works (script prefers 28.0.13004108 but falls
@@ -546,9 +547,24 @@ from the user:
   value with a screenshot before pressing Enter, and prefer tapping results
   over typing URLs. Google TR-consent-wall also hides the "my ip" instant card
   for cookie-less sessions; use whatismyip.com for IP display instead.
-- **v1 known gaps (deliberate, also in code comments):** DNS leaks (Java
-  `InetAddress` resolves via netd's unix socket, bypassing the hook; UDP/53 is
-  passed through) → v2 = fake-IP `getaddrinfo()` hook + DNS through the tunnel;
+- **DNS fake-IP (v2, 2026-11-19): WIRED AND TESTED.** `getaddrinfo` is hooked
+  in the same NetBridge install: in-process resolvers (native SDKs, Gecko —
+  Firefox PROVED it live: `fake-IP assigned <host> -> 198.18.0.N` +
+  `redirected <host>:443 (domain, resolved at exit)`) get `198.18.0.0/15`
+  fakes (+ `fc00::<idx>` v6 twins); a fake-IP `connect()` sends a SOCKS5
+  **ATYP=3 hostname** CONNECT so the real resolution happens at the tunnel
+  exit. Table: 8192 slots, process-local (resolution and connect share the
+  process), wrap-around eviction logged. Bionic `freeaddrinfo` is a plain
+  free-chain walk, so malloc-ing the standard addrinfo shape is safe. Hook is
+  optional at install (bridge still works in v1 IP mode without it).
+  STILL LEAKING (separate classes, documented in NetBridge.cpp header):
+  Java `InetAddress` → netd unix socket (needs dnsproxyd protocol parsing);
+  Cronet's async resolver → raw UDP/53 from the app process, passed through by
+  the v1 UDP policy (its CONNECTIONS still ride the tunnel as ATYP=1 with
+  real IPs — IG regression passed). Numeric hosts, `localhost`/`.local` and
+  AI_PASSIVE/AI_NUMERICHOST always go to the original resolver.
+- **v1 known gaps (deliberate, also in code comments):** DNS for netd/Cronet
+  (see v2 note above — in-process resolvers are fixed, these two are not);
   non-DNS UDP dropped → `TODO(udp)` SOCKS5 UDP-Associate (UoT) — we do NOT want
   UDP dropped forever; PURE-IPv6 destinations handed over as ATYP=4 and most
   Tor exits have no IPv6 → those connections fail (v4-mapped `::ffff:x` is

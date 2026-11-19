@@ -18,10 +18,18 @@
 // TODO(settings): expose the wait-vs-fail-fast policy + UDP policy per profile on the
 //   (future) settings screen; v1 hardcodes the above.
 //
+// v2 DNS (2026-11-19): getaddrinfo is hooked too. In-process resolvers (native SDKs, Gecko)
+//   get fake IPs from 198.18.0.0/15 (+ fc00::<idx> v6 twins); connect() of a fake IP sends a
+//   SOCKS5 ATYP=3 (domain) CONNECT, so the REAL resolution happens at the tunnel exit.
+//   Still leaking DNS CONTENT (separate classes, each needs its own fix):
+//     - Java InetAddress -> netd unix socket, never passes through this process (dnsproxyd
+//       protocol interception would be needed).
+//     - Cronet's async resolver sends raw UDP/53 from the app process — the dgram policy
+//       passes port 53 through by design (v1 QUIC-fallback); parsing those queries would be
+//       the fix. Connections themselves still ride the tunnel (ATYP=1 with real IPs).
+//   No resolver call happens inside the fake-IP path, so the hook cannot recurse.
+//
 // v1 known gaps (deliberate, for shipping):
-//   - DNS LEAK: Java-side resolution goes through netd (unix socket, invisible here) and
-//     UDP/53 is deliberately passed through for native bionic resolution. v2: fake-IP
-//     getaddrinfo hook + resolution through the tunnel.
 //   - UDP (other than 53/loopback) gets ECONNREFUSED instead of being tunnelled: no SOCKS5
 //     UDP-Associate (UoT) yet. ECONNREFUSED makes QUIC/HTTP3 clients fall back to TCP fast.
 //     We do NOT want UDP dropped forever — a future step must carry UDP over SOCKS5 UoT.
@@ -195,6 +203,160 @@ static bool fd_is_dgram(int fd) {
     return fd >= 0 && fd < BRIDGE_MAX_FD && g_fd_dgram[fd] == 1;
 }
 
+// ---- fake-IP DNS (v2) ---------------------------------------------------------
+//
+// Maps hostnames resolved IN THIS PROCESS to benchmark-range fake IPs:
+//   fake v4 = 198.18.0.1 + idx   (198.18.0.0/15, RFC 2544 — what mainstream proxies use)
+//   fake v6 = fc00::<idx>        (ULA, same idx)
+// The table is process-local by design: resolution (getaddrinfo) and use (connect) happen in
+// the same virtual-app process. connect() of a fake IP becomes a SOCKS5 ATYP=3 CONNECT that
+// carries the HOSTNAME, so the real resolution happens at the tunnel exit.
+//
+// freeaddrinfo compatibility: bionic's freeaddrinfo just walks the ai_next chain and free()s
+// ai_addr / ai_canonname / addrinfo — no private bookkeeping — so malloc-ing the exact same
+// shape here is safe for apps calling the real freeaddrinfo on our results.
+
+#define FAKE_DNS_CAP 8192                    // slots; hostname strings live inline
+#define FAKE_IP_MAX 131069u                  // 198.18.0.1 + FAKE_IP_MAX = last usable in /15
+#define FAKE_V4_BASE 0xC6120001u             // 198.18.0.1 in host byte order
+
+struct FakeEntry {
+    uint32_t idx;   // FAKE_IP_MAX+1 = empty slot
+    char host[254]; // hostnames max 253 chars (RFC 1035)
+};
+
+static pthread_mutex_t g_fake_lock = PTHREAD_MUTEX_INITIALIZER;
+static FakeEntry g_fake_tab[FAKE_DNS_CAP];
+static uint32_t g_fake_next = 0;
+
+// Caller holds g_fake_lock.
+static uint32_t fake_assign(const char *host) {
+    size_t cap = FAKE_DNS_CAP;
+    for (size_t i = 0; i < cap; i++) {
+        if (g_fake_tab[i].idx <= FAKE_IP_MAX && strcmp(g_fake_tab[i].host, host) == 0)
+            return g_fake_tab[i].idx;
+    }
+    uint32_t idx = g_fake_next;
+    g_fake_next = (g_fake_next + 1) % (FAKE_IP_MAX + 1); // wraps: oldest slots get overwritten
+    FakeEntry &e = g_fake_tab[idx % cap];                // (stale old fake IP remaps — logged)
+    if (e.idx <= FAKE_IP_MAX && e.host[0])
+        LOGD("fake-IP table full, evicting %s", e.host);
+    e.idx = idx;
+    snprintf(e.host, sizeof(e.host), "%s", host);
+    return idx;
+}
+
+// Caller holds g_fake_lock. Returns hostname for our fake v4, or nullptr.
+static const char *fake_host_for_v4(uint32_t h) {
+    if (h < FAKE_V4_BASE || h - FAKE_V4_BASE > FAKE_IP_MAX) return nullptr;
+    uint32_t idx = h - FAKE_V4_BASE;
+    FakeEntry &e = g_fake_tab[idx % FAKE_DNS_CAP];
+    return (e.idx == idx) ? e.host : nullptr;
+}
+
+// Caller holds g_fake_lock. Returns hostname for our fake v6 (fc00::<idx>), or nullptr.
+static const char *fake_host_for_v6(const struct in6_addr *a) {
+    if (a->s6_addr[0] != 0xfc) return nullptr;
+    for (int i = 1; i < 12; i++) if (a->s6_addr[i]) return nullptr;
+    uint32_t idx = ntohl(*reinterpret_cast<const uint32_t *>(&a->s6_addr[12]));
+    if (idx > FAKE_IP_MAX) return nullptr;
+    FakeEntry &e = g_fake_tab[idx % FAKE_DNS_CAP];
+    return (e.idx == idx) ? e.host : nullptr;
+}
+
+// The hostname a connect() target refers to IF it is one of our fake IPs, else nullptr.
+static const char *fake_lookup_host(const struct sockaddr *t) {
+    if (!t) return nullptr;
+    pthread_mutex_lock(&g_fake_lock);
+    const char *host = nullptr;
+    if (t->sa_family == AF_INET) {
+        host = fake_host_for_v4(ntohl(((const struct sockaddr_in *) t)->sin_addr.s_addr));
+    } else if (t->sa_family == AF_INET6) {
+        host = fake_host_for_v6(&((const struct sockaddr_in6 *) t)->sin6_addr);
+    }
+    pthread_mutex_unlock(&g_fake_lock);
+    return host;
+}
+
+static struct addrinfo *make_ai(int family, int socktype, int protocol, uint32_t idx,
+                                const char *host) {
+    struct addrinfo *ai = (struct addrinfo *) calloc(1, sizeof(struct addrinfo));
+    if (!ai) return nullptr;
+    if (family == AF_INET) {
+        struct sockaddr_in *sa = (struct sockaddr_in *) calloc(1, sizeof(struct sockaddr_in));
+        if (!sa) { free(ai); return nullptr; }
+        sa->sin_family = AF_INET;
+        sa->sin_addr.s_addr = htonl(FAKE_V4_BASE + idx);
+        ai->ai_family = AF_INET;
+        ai->ai_addr = (struct sockaddr *) sa;
+        ai->ai_addrlen = sizeof(struct sockaddr_in);
+    } else {
+        struct sockaddr_in6 *sa6 = (struct sockaddr_in6 *) calloc(1, sizeof(struct sockaddr_in6));
+        if (!sa6) { free(ai); return nullptr; }
+        sa6->sin6_family = AF_INET6;
+        sa6->sin6_addr.s6_addr[0] = 0xfc;
+        uint32_t be = htonl(idx);
+        memcpy(&sa6->sin6_addr.s6_addr[12], &be, 4);
+        ai->ai_family = AF_INET6;
+        ai->ai_addr = (struct sockaddr *) sa6;
+        ai->ai_addrlen = sizeof(struct sockaddr_in6);
+    }
+    ai->ai_socktype = socktype;
+    ai->ai_protocol = protocol;
+    ai->ai_flags = AI_CANONNAME;
+    ai->ai_canonname = strdup(host);
+    return ai;
+}
+
+static int (*orig_getaddrinfo)(const char *, const char *, const struct addrinfo *,
+                               struct addrinfo **) = nullptr;
+
+static int new_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints,
+                           struct addrinfo **res) {
+    if (!g_bridge_enabled || !node || !node[0] || !res)
+        return orig_getaddrinfo(node, service, hints, res);
+    if (hints && (hints->ai_flags & (AI_PASSIVE | AI_NUMERICHOST)))
+        return orig_getaddrinfo(node, service, hints, res);
+    struct in_addr p4;
+    struct in6_addr p6;
+    if (inet_pton(AF_INET, node, &p4) == 1 || inet_pton(AF_INET6, node, &p6) == 1)
+        return orig_getaddrinfo(node, service, hints, res);
+    // Local names must keep resolving locally (mDNS device discovery, loopback).
+    if (strcmp(node, "localhost") == 0 || strcmp(node, "localhost.localdomain") == 0 ||
+        strstr(node, ".local") != nullptr)
+        return orig_getaddrinfo(node, service, hints, res);
+
+    uint32_t idx;
+    pthread_mutex_lock(&g_fake_lock);
+    idx = fake_assign(node);
+    pthread_mutex_unlock(&g_fake_lock);
+
+    int family = hints ? hints->ai_family : AF_UNSPEC;
+    int socktype = hints ? hints->ai_socktype : 0;
+    int families[2] = {AF_INET, AF_INET6};
+    int nf = 2;
+    if (family == AF_INET || family == AF_INET6) { families[0] = family; nf = 1; }
+    int socktypes[2] = {SOCK_STREAM, SOCK_DGRAM};
+    int ns = 2;
+    if (socktype) { socktypes[0] = socktype; ns = 1; }
+
+    struct addrinfo *head = nullptr, *tail = nullptr;
+    for (int f = 0; f < nf; f++) {
+        for (int s = 0; s < ns; s++) {
+            int protocol = (socktypes[s] == SOCK_DGRAM) ? IPPROTO_UDP : IPPROTO_TCP;
+            struct addrinfo *ai = make_ai(families[f], socktypes[s], protocol, idx, node);
+            if (!ai) { freeaddrinfo(head); return EAI_MEMORY; }
+            if (!tail) head = ai; else tail->ai_next = ai;
+            tail = ai;
+        }
+    }
+    if (!head) return EAI_MEMORY;
+    *res = head;
+    LOGD("fake-IP assigned %s -> 198.18.%u.%u (resolves at tunnel exit)", node,
+         ((FAKE_V4_BASE + idx) >> 8) & 0xff, (FAKE_V4_BASE + idx) & 0xff);
+    return 0;
+}
+
 // ---- helpers ----------------------------------------------------------------
 
 static bool is_loopback(const struct sockaddr *addr) {
@@ -261,8 +423,10 @@ static const char *socks_reply_str(uint8_t code) {
 // restored after, so callers keep non-blocking semantics once we return.
 // On failure, *reason points at a static string naming the failed step (errno is unreliable
 // here: later syscalls in this function may clobber it before the caller logs).
-static bool socks5_handshake(int fd, const struct sockaddr *target, const char *user,
-                             const char *pass, const char **reason) {
+// `host` (when non-null) is a fake-IP hostname mapping: send it as SOCKS5 ATYP=3 so the proxy
+// resolves the name itself (at the tunnel exit) instead of connecting to our fake IP.
+static bool socks5_handshake(int fd, const struct sockaddr *target, const char *host,
+                             const char *user, const char *pass, const char **reason) {
     // Greeting: offer "none", plus "username/password" if the state file carried creds.
     uint8_t methods[4];
     int mlen;
@@ -296,12 +460,23 @@ static bool socks5_handshake(int fd, const struct sockaddr *target, const char *
         return false;
     }
 
-    uint8_t req[4 + 16 + 2];
+    uint8_t req[4 + 1 + 255 + 2];
     req[0] = 0x05;
     req[1] = 0x01; // CONNECT
     req[2] = 0x00;
     size_t len;
-    if (target->sa_family == AF_INET) {
+    if (host) {
+        size_t hl = strlen(host);
+        if (hl > 255) { *reason = "hostname too long for SOCKS5"; return false; }
+        int port = addr_port(target);
+        if (port <= 0) { *reason = "no port on fake-IP target"; return false; }
+        uint16_t be_port = htons((uint16_t) port);
+        req[3] = 0x03; // ATYP domain
+        req[4] = (uint8_t) hl;
+        memcpy(req + 5, host, hl);
+        memcpy(req + 5 + hl, &be_port, 2);
+        len = 5 + hl + 2;
+    } else if (target->sa_family == AF_INET) {
         req[3] = 0x01;
         memcpy(req + 4, &((const struct sockaddr_in *) target)->sin_addr, 4);
         memcpy(req + 8, &((const struct sockaddr_in *) target)->sin_port, 2);
@@ -441,6 +616,10 @@ static int connect_via_bridge(int fd, const struct sockaddr *target, socklen_t l
         proxy_addr = (const struct sockaddr *) &proxy4;
         proxy_len = sizeof(proxy4);
     }
+    // Function-scope on purpose (static table pointer, safe to keep): used by both the
+    // handshake and the log line below — see the dangling-frame lesson from 2026-11-18.
+    const char *fake_host = fake_lookup_host(eff_target);
+
     const char *reason = "unknown";
     int rc = orig_connect(fd, proxy_addr, proxy_len);
     if (rc != 0) {
@@ -448,7 +627,7 @@ static int connect_via_bridge(int fd, const struct sockaddr *target, socklen_t l
         // errno NOW — strerror() after the fcntl below would print a stale value.
         reason = strerror(errno);
     } else {
-        rc = socks5_handshake(fd, eff_target, st.user, st.pass, &reason) ? 0 : -1;
+        rc = socks5_handshake(fd, eff_target, fake_host, st.user, st.pass, &reason) ? 0 : -1;
     }
 
     if (had_nonblock) fcntl(fd, F_SETFL, flags);
@@ -457,6 +636,11 @@ static int connect_via_bridge(int fd, const struct sockaddr *target, socklen_t l
         LOGW("socks5 via 127.0.0.1:%d failed: %s", st.port, reason);
         errno = ECONNREFUSED;
         return -1;
+    }
+    if (fake_host) {
+        LOGD("redirected %s:%d (domain, resolved at exit) via profile tunnel :%d", fake_host,
+             addr_port(target), st.port);
+        return 0;
     }
     char ip[INET6_ADDRSTRLEN] = "?";
     if (target->sa_family == AF_INET)
@@ -544,6 +728,9 @@ void NetBridge::init(const char *statePath) {
     hook_libc(handle, "close", (void *) new_close, (void **) &orig_close);
     hook_libc(handle, "sendto", (void *) new_sendto, (void **) &orig_sendto);
     hook_libc(handle, "send", (void *) new_send, (void **) &orig_send);
+    // Not in the mandatory set: without it the bridge still works in v1 IP-CONNECT mode,
+    // just without DNS privacy for in-process resolvers.
+    hook_libc(handle, "getaddrinfo", (void *) new_getaddrinfo, (void **) &orig_getaddrinfo);
     xdl_close(handle);
 
     if (!orig_connect || !orig_socket || !orig_close || !orig_sendto || !orig_send) {

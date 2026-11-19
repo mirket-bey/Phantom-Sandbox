@@ -359,6 +359,9 @@ public class BActivityThread extends IBActivityThread.Stub {
 
   public synchronized void handleBindApplication(String packageName, String processName) {
         top.niunaijun.blackbox.fake.spoof.BuildSpoofer.apply(BActivityThread.getUserId());
+        // Profile language/region into Configuration (before makeApplication, so the very
+        // first Resources the app touches are already spoofed).
+        top.niunaijun.blackbox.fake.spoof.LocaleSpoofer.apply(BActivityThread.getUserId());
     if (isInit())
       return;
     try {

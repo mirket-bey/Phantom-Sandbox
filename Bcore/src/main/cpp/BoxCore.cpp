@@ -6,6 +6,9 @@
 #include "Log.h"
 #include "IO.h"
 #include <jni.h>
+#include <locale.h>
+#include <stdlib.h>
+#include <time.h>
 #include <JniHook/JniHook.h>
 #include <Hook/VMClassLoaderHook.h>
 #include <Hook/UnixFileSystemHook.h>
@@ -163,6 +166,23 @@ void setBuildProps(JNIEnv *env, jclass clazz, jobjectArray array) {
     delete[] refs;
 }
 
+// libc locale for the virtual-app process. Meta-style native intl code reads the C locale
+// (setlocale(LC_ALL, NULL) / getenv LC_ALL) instead of any Java locale API; zygote inherited
+// the real device locale, so re-set it per profile. NOTE: Bionic ships locale data for
+// "C", "C.UTF-8" and "en_US.UTF-8" only — any non-en_US target silently falls back to
+// en_US.UTF-8 (better than leaking the real locale); TODO: per-language native locale data.
+void setProcLocale(JNIEnv *env, jclass clazz, jstring tag) {
+    if (tag == nullptr) return;
+    const char *loc = env->GetStringUTFChars(tag, nullptr);
+    const char *applied = setlocale(LC_ALL, loc);
+    if (applied == nullptr) {
+        applied = setlocale(LC_ALL, "en_US.UTF-8");
+    }
+    if (applied != nullptr) setenv("LC_ALL", applied, 1);
+    env->ReleaseStringUTFChars(tag, loc);
+    tzset();
+}
+
 static JNINativeMethod gMethods[] = {
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
@@ -171,6 +191,7 @@ static JNINativeMethod gMethods[] = {
         {"addIORule",  "(Ljava/lang/String;Ljava/lang/String;)V", (void *) addIORule},
         {"enableIO",   "()V",                                     (void *) enableIO},
         {"enableNetBridge","(Ljava/lang/String;)V",               (void *) enableNetBridge},
+        {"setProcLocale","(Ljava/lang/String;)V",                 (void *) setProcLocale},
         {"init",       "(I)V",                                    (void *) init},
 };
 

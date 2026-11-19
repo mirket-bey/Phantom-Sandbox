@@ -565,6 +565,55 @@ from the user:
   files dir) and verified on-device (`.../Android/data/org.mozilla.firefox`
   etc.). Symlinks are NOT an option on non-rooted Android (FUSE rejects them).
 
+### Per-profile language/locale spoofing (`LocaleSpoofer`) — VERIFIED on device (2026-11-19)
+- `SpoofConfig` **v6** adds `prefLanguage` (BCP-47, default `en`); `spoofLocale()` combines it
+  with the map-picked country (an explicit region in the tag like `de-DE` overrides the catalog
+  country; null = region deliberately unset → apps keep the real locale, by design).
+- Wiring: `BActivityThread.handleBindApplication` (before makeApplication), `HCallbackProxy`
+  (every `EXECUTE_TRANSACTION` + any message whose `msg.obj` is a raw `Configuration`), and the
+  pre-S launch path. Every layer below was a REAL leak first — the app re-stamps the real
+  locale from multiple directions; all fixed, Instagram login screen confirmed in English
+  (phone is Turkish, `tr_TR` real locale).
+- Leak sources found the hard way, in order:
+  1. bind-time Configuration sweep (`mConfiguration`, `reqConfig/curConfig`,
+     `ResourcesManager.mSystemConfig`, cached `ResourcesImpl`s) — necessary but not sufficient.
+  2. ClientTransaction items carry real-locale Configurations (launch + config-change).
+  3. ActivityThread REVERTS `Locale.setDefault()` during launch handling (logcat
+     `default locale reverted` WARNs are expected) → `assertDefaultLocale()` re-asserts per msg.
+  4. **WindowManagerService pushes the window's real config** (real `tr_TR` + real SIM
+     `286mcc3mnc` — see `dumpsys window` `mFullConfiguration`) into ViewRootImpl →
+     ResourcesManager *outside any mH message* (not hookable via the Handler callback). Only
+     in-process repair: `Resources.updateConfiguration` (public/deprecated) on live Resources —
+     the session-Proxy on `WindowManagerGlobal.sWindowSession` is kept but turned out NOT to be
+     the delivery path on Android 12. Transaction-triggered repair alone is not enough: the
+     LAST WMS push lands after the last transaction and a quiescent screen never delivers
+     another → tick loop (500 ms × 240 after bind; later real changes all ride transactions).
+  5. **`Resources.getSystem()` is `ResourcesManager.mSystemImpl` — a separate object built at
+     zygote pre-load with the REAL locale, NOT in `mResourceImpls`** (the bind sweep missed it;
+     fixed by `forceResources(Resources.getSystem())` at bind). This was Instagram's actual
+     "device language": the Bloks login UI is SERVER-rendered from the `ig_ui_locale` header
+     computed at Application-init from system Resources — only fixing systemRes at bind time
+     flipped it (full app-data wipe changed nothing; a stale cached setting was NOT the cause).
+  6. Native: `NativeCore.setProcLocale` (BoxCore.cpp) sets `setlocale(LC_ALL)` + `LC_ALL` env +
+     `tzset()` — Bionic only ships `C`/`C.UTF-8`/`en_US.UTF-8` locale data; non-en_US targets
+     silently fall back to `en_US.UTF-8` (`TODO` per-language data, better than leaking `tr`).
+- **Debug tool: `dumpLocaleSnapshot()`** prints `PROBE` lines ~6 s post-bind per virtual process
+  covering every source (default/localeList/adjusted/systemRes/appRes/actRes/mConfig/userProps/
+  nativeProps). It located this whole chain. TEMP — remove (or gate behind a marker file) before
+  release. Methodology lesson (user's idea): don't try to inspect the app's encrypted API calls —
+  probe the in-process values that BUILD those headers; the virtual process is under our control.
+- Test hygiene for language changes: language changes only take effect on a COLD process start
+  (force-stop the virtual app), and apps with server-driven UI (IG/Bloks) need fresh requests —
+  clearing `cache/` alone was insufficient history-wise; a full app-data wipe was the clean test.
+- Remaining known gaps: Java `user.language`/`user.region` System properties are read-only
+  snapshots from Android 11+ (`setProperty` is ignored — probe shows `tr/TR`); native ICU default
+  (`uloc_getDefault`) may still cache the pre-zygote locale for C++ intl code (not yet measured —
+  next suspect if some other app still leaks, would need `uloc_setDefault` via xdl); WMS-side
+  window config stays the real locale (only visible via dumpsys/root, not readable from the app).
+- Related uncommitted change in the same working tree: `IPackageManagerProxy` fake-vending
+  PackageInfo demoted to fallback-only (virtual-PM result wins when GMS is really installed,
+  since the fake has no signatures for signature-checking apps).
+
 ## Deprioritized / not started (in order roughly discussed)
 
 - **GAID (advertising ID) / Widevine DRM ID spoofing.** Reasoned (not yet

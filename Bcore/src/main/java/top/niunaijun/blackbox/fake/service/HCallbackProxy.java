@@ -71,8 +71,18 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
     public boolean handleMessage(@NonNull Message msg) {
         if (!mBeing.getAndSet(true)) {
             try {
+                if (msg.obj instanceof android.content.res.Configuration) {
+                    // CONFIGURATION_CHANGED and friends carry a raw real-locale Configuration;
+                    // rewrite it before ActivityThread consumes it (no-op when spoofing is off).
+                    top.niunaijun.blackbox.fake.spoof.LocaleSpoofer.spoofConfigObject(msg.obj);
+                    top.niunaijun.blackbox.fake.spoof.LocaleSpoofer.reapplyToLiveResources();
+                }
                 if (BuildCompat.isPie()) {
                     if (msg.what == BRActivityThreadH.get().EXECUTE_TRANSACTION()) {
+                        // Rewrite any Configuration riding in the transaction (activity launch,
+                        // config change) before ActivityThread consumes it; no-op until a profile
+                        // with a region is bound in this process.
+                        top.niunaijun.blackbox.fake.spoof.LocaleSpoofer.spoofTransaction(msg.obj);
                         if (handleLaunchActivity(msg.obj)) {
                             getH().sendMessageAtFrontOfQueue(Message.obtain(msg));
                             return true;
@@ -178,6 +188,8 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
                 launchActivityItemContext._set_mInfo(activityInfo);
             } else if (BuildCompat.isS()) {
                 Object record = BRActivityThread.get(BlackBoxCore.mainThread()).getLaunchingActivity(token);
+                // The record may already carry real-config copies; spoof them in place too.
+                top.niunaijun.blackbox.fake.spoof.LocaleSpoofer.spoofObject(record);
                 ActivityThreadActivityClientRecordContext clientRecordContext = BRActivityThreadActivityClientRecord.get(record);
                 clientRecordContext._set_intent(stubRecord.mTarget);
                 clientRecordContext._set_activityInfo(activityInfo);

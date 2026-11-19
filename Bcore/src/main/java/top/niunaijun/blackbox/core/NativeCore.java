@@ -38,6 +38,9 @@ public class NativeCore {
     public static native void hideXposed();
     public static native void setBuildProps(String[] keysAndValues);
 
+    /** Re-sets the process libc locale (setlocale + LC_ALL env) for the profile. */
+    public static native void setProcLocale(String localeTag);
+
     public static native boolean disableHiddenApi();
     
     public static native boolean disableResourceLoading();

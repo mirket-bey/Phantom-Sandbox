@@ -6,10 +6,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.security.SecureRandom;
+import java.util.Locale;
 
 /** Fixed identity values that belong to one profile (virtual user). */
 public final class SpoofConfig {
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
     /** Every profile starts in this region until the user picks another one on the map. */
     public static final String DEFAULT_COUNTRY_ID = "gb";
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -24,12 +25,15 @@ public final class SpoofConfig {
     public final String countryId;  // key of CountryCatalog, "" means: keep the real region
     public final String carrierId;  // MCC + MNC of one carrier of that country, "" when no region
     public final String msin;       // 10 digits, subscriber part of the IMSI
+    /** App-visible UI language, BCP 47 ("en" or "en-GB"; the region part loses against the
+     *  chosen country — the country only ever comes from the map pick). */
+    public final String prefLanguage;
     /** True when an older file was upgraded in memory and should be written back. */
     public final boolean migrated;
 
     private SpoofConfig(String androidId, String imei, String imei2, String meid, String serial,
                         String templateId, String countryId, String carrierId, String msin,
-                        boolean migrated) {
+                        String prefLanguage, boolean migrated) {
         this.androidId = androidId;
         this.imei = imei;
         this.imei2 = imei2;
@@ -39,6 +43,7 @@ public final class SpoofConfig {
         this.countryId = countryId;
         this.carrierId = carrierId;
         this.msin = msin;
+        this.prefLanguage = prefLanguage;
         this.migrated = migrated;
     }
 
@@ -55,6 +60,7 @@ public final class SpoofConfig {
                 def.id,
                 def.randomCarrier().numeric,
                 randomDigits(10),
+                "en",
                 false);
     }
 
@@ -65,13 +71,14 @@ public final class SpoofConfig {
     public SpoofConfig withRegion(String newCountryId, String requestedCarrierId) {
         CountryCatalog.Country c = CountryCatalog.get(newCountryId);
         if (c == null) {
-            return new SpoofConfig(androidId, imei, imei2, meid, serial, templateId, "", "", msin, false);
+            return new SpoofConfig(androidId, imei, imei2, meid, serial, templateId, "", "", msin,
+                    prefLanguage, false);
         }
         CountryCatalog.Carrier carrier = c.carrier(requestedCarrierId);
         if (carrier == null && c.id.equals(countryId)) carrier = c.carrier(carrierId);
         if (carrier == null) carrier = c.randomCarrier();
         return new SpoofConfig(androidId, imei, imei2, meid, serial, templateId, c.id, carrier.numeric,
-                msin, false);
+                msin, prefLanguage, false);
     }
 
     /** The template of this profile, or null when none applies. */
@@ -95,6 +102,26 @@ public final class SpoofConfig {
         return carrierId + msin.substring(0, need);
     }
 
+    /**
+     * The locale a virtual app should see: this profile's UI language inside the chosen region
+     * (en + map-picked GB -> "en-GB"). Null when the region is deliberately unset — then apps
+     * keep the real device locale (LocaleSpoofer skips them).
+     */
+    public Locale spoofLocale() {
+        CountryCatalog.Country c = country();
+        if (c == null) return null;
+        String country = c.id.toUpperCase(Locale.ROOT);
+        String lang = prefLanguage;
+        int sep = lang.indexOf('-');
+        if (sep > 0) {
+            // An explicit region in the tag (e.g. "de-DE") overrides the catalog country;
+            // bare languages ("en") inherit the map pick.
+            country = lang.substring(sep + 1).toUpperCase(Locale.ROOT);
+            lang = lang.substring(0, sep);
+        }
+        return new Locale(lang, country);
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", VERSION);
@@ -107,6 +134,7 @@ public final class SpoofConfig {
         o.put("countryId", countryId);
         o.put("carrierId", carrierId);
         o.put("msin", msin);
+        o.put("prefLanguage", prefLanguage);
         return o;
     }
 
@@ -157,7 +185,15 @@ public final class SpoofConfig {
             msin = randomDigits(10);
             migrated = true;
         }
-        return new SpoofConfig(a, i1, i2, m, s, t, countryId, carrierId, msin, migrated);
+        // Version 6 added the app-visible UI language; default English (the real device's
+        // language must never be what sandboxed apps see).
+        String prefLanguage = o.optString("prefLanguage", "").replace('_', '-');
+        if (!prefLanguage.matches("[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")) {
+            prefLanguage = "en";
+            migrated = true;
+        }
+        return new SpoofConfig(a, i1, i2, m, s, t, countryId, carrierId, msin, prefLanguage,
+                migrated);
     }
 
     private static String randomDigits(int n) {

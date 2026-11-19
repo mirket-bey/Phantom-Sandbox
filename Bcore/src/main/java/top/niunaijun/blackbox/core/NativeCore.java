@@ -41,6 +41,17 @@ public class NativeCore {
     /** Re-sets the process libc locale (setlocale + LC_ALL env) for the profile. */
     public static native void setProcLocale(String localeTag);
 
+    /**
+     * Install/clear the IGuard proxy used to VPN-protect this process's sockets (null = off).
+     * Takes the IGuard INTERFACE object, not its IBinder: modern AIDL's Stub.Proxy does not
+     * extend Binder and asBinder() hands back the raw BinderProxy, which declares no
+     * protectFd() — native calls the method on this object directly.
+     */
+    public static native void setGuardBinder(Object guard);
+
+    /** Hook socket() in this process to VPN-protect new INET sockets (Tor daemon process only). */
+    public static native void enableTorGuard();
+
     public static native boolean disableHiddenApi();
     
     public static native boolean disableResourceLoading();

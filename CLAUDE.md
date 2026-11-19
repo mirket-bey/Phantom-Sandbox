@@ -339,7 +339,12 @@ from the user:
   refused ("Requires permission not exported from uid") — drive it the real
   way: profile `tunnel.json {"mode":"TOR",...}` + launch a virtual app.
   Virtual GPSTest runs as its own `com.android.gpstest` process →
-  `am force-stop com.android.gpstest` is the kill lever.
+  `am force-stop com.android.gpstest` is the kill lever **only for virtual apps
+  that also exist as a real system install** — the AM ProcessRecord belongs to
+  the HOST package, so `am force-stop <virtual-pkg>` is a silent no-op otherwise
+  (verified 2026-11-19/20 with Firefox: command "succeeded", all 5 virtual
+  processes untouched). Reliable kill: BlackBox UI long-press → Stop, or
+  `am force-stop top.niunaijun.blackbox` (kills everything incl. :black — heavy).
 - Test-harness gotchas hit this session: `run-as pkg sh -c '...'` with
   nested quoting misbehaves on this MIUI (files appear to exist then vanish
   between commands) — use `adb exec-out run-as pkg <tool> <args>` per command
@@ -430,6 +435,16 @@ from the user:
   process while the screen was off → sing-box died silently, `bridge-<uid>.json`
   stayed `"state":"ready"` with a dead port. TODO: heartbeat `updatedAt`
   from TunnelManager and have NetBridge treat a stale file as not-ready.
+  Reproduced live 2026-11-19/20 during the guard test: `:black` died screen-off,
+  and the orphan pattern is wider than just the bridge file — `:leak_guard` (VPN
+  still capturing the whole uid!) and `:phantom_tor` survive as orphans while the
+  funnel is dead (virtual apps go fully offline: fail-closed + guard). Restarting
+  `:black` (open the host UI) mostly self-heals: new start reuses the live tor
+  process (onStartCommand no-op), rebinds the guard (flags=0 bind attaches to the
+  running service), overwrites the bridge file; a NONE-profile launch even releases
+  the orphaned guard (evaluateGuard want=false). But TunnelManager's in-memory
+  state lost the ACTIVE profiles, so idle-shutdown never fires for the orphan
+  window — the heartbeat TODO must cover guard+tor orphan cleanup too.
 - Still TODO in this area: sing-box log capture (its own logs go to the
   CommandClient log stream, not logcat; crash file path above is the only
   current window), ~~TOR outbound~~ (done — see "Tor daemon" above), fallback proxy list
@@ -558,7 +573,14 @@ from the user:
   free-chain walk, so malloc-ing the standard addrinfo shape is safe. Hook is
   optional at install (bridge still works in v1 IP mode without it).
   STILL LEAKING (separate classes, documented in NetBridge.cpp header):
-  Java `InetAddress` → netd unix socket (needs dnsproxyd protocol parsing);
+  Java `InetAddress` → netd unix socket (libcore calls Bionic's
+  `android_getaddrinfofornet`, a DIFFERENT symbol from the `getaddrinfo` v2 hooks —
+  hooking that one entry point is the planned fix);
+  PLANNED FIX for the DNS classes (user-confirmed plan, 2026-11-19/20): DoH through
+  the profile's own tunnel — intercepted queries are resolved via HTTPS over the
+  SOCKS funnel (loopback, never captured by the guard) so answers come back exit-geo
+  clean and the ISP sees no query names; the Cronet raw-UDP/53 class gets answered
+  at the packet level from that DoH path (or fake-IP), netd class via the hook above.
   Cronet's async resolver → raw UDP/53 from the app process, passed through by
   the v1 UDP policy (its CONNECTIONS still ride the tunnel as ATYP=1 with
   real IPs — IG regression passed). Numeric hosts, `localhost`/`.local` and
@@ -572,7 +594,9 @@ from the user:
   local app could use a profile's port) → v2 password, hook already speaks
   RFC1929, state file has the `user`/`pass` fields ready; and Gecko's
   QUIC/HTTP3 UDP path bypasses the hook entirely (see "QUIC/HTTP3 leak"
-  section above — Firefox is held off via user.js, other apps are NOT).
+  section above — Firefox is held off via user.js, other apps are NOT — until the
+  null-VPN leak guard arms: it drops exactly this class uid-wide while a TOR profile
+  runs, see "Null-VPN leak guard").
 - Also added: `IOCore` rule for `/storage/self` (modern per-app alias of the
   emulated tree) — without it an app spelling that path explicitly bypassed
   per-profile external-storage isolation. Per-profile `Android/data` +
@@ -580,6 +604,80 @@ from the user:
   the engine (`blackbox/storage/emulated/<userId>/` under the host's external
   files dir) and verified on-device (`.../Android/data/org.mozilla.firefox`
   etc.). Symlinks are NOT an option on non-rooted Android (FUSE rejects them).
+
+### Null-VPN leak guard (`LeakGuardService` + `GuardHook`) — VERIFIED on device (2026-11-19/20)
+- Verified end-to-end (profile 0 TOR): guard armed (`tun0` 10.114.0.1 + fd00::1), tor binder
+  attached, ORCONNs bypass capture via protect(), funnel exit `185.220.101.14` vs real
+  `88.237.x`; FULL LIFECYCLE re-verified 2026-11-20 00:25 — arm → protect → exit IP →
+  virtual-app stop → 30 s idle timer → `leak guard released` → guard+tor processes gone,
+  no orphans. Three bugs found and fixed during those tests:
+  1. **`VpnCommonProxy.establishVpn` rewrote EVERY establishVpn — including the host's own**
+     (the binder hooks are installed in host processes too) — to component `ProxyVpnService`,
+     which the system then rejected. Fixed: hook passes through when
+     `BActivityThread.getAppPackageName()` is null (no virtual app bound = host process).
+     Any future host-side binder feature must expect this same host-process-hook trap.
+  2. **Guard binder handoff (two layers):** must pass the **IGuard interface object**, not
+     `asBinder()` (modern AIDL Stub.Proxy doesn't extend Binder; asBinder() = raw BinderProxy
+     with no `protectFd`), and the native ParcelFileDescriptor must be built via **public
+     static `adoptFd(int)`** (PFD's `(I)` ctor is @hide → GetMethodID null → the old code
+     mislabeled THAT as "protectFd method not found"). adoptFd steals ownership, so native
+     dup()s the socket fd first and closes the dup on any failure path.
+  3. **`stopService` never tears the guard down**: while the VPN network is up, the system
+     holds its own BIND_AUTO_CREATE binding on the service (dumpsys: `startRequested=false`
+     + alive + `act=android.net.VpnService CREATE` binding) — an un-started-but-still-bound
+     service never gets `onDestroy`, so the tun would never close and the binding never
+     drops (deadlock: destroy needs close, close needs destroy). Fixed like PhantomTorService's
+     "stop = process death" pattern: `release()` sends an explicit `ACTION_STOP` start intent;
+     the service closes the tun, stopSelf()s and `killProcess()`es itself — bindings cannot
+     hold back a kill. Any future VpnService here must use the same stop path.
+- Product decision (user, 2026-11-20): the VPN icon is an accepted cost of TOR mode —
+  QUIC/raw-UDP escapes cannot be closed at the tunnel layer (packets never reach the funnel;
+  Tor carries no UDP anyway), the guard is the containment net, hooks stay the transport.
+  Firefox's user.js keeps http3 off anyway (belt-and-braces: avoids h3-timeout stall while
+  armed, and NONE/CUSTOM modes still have no QUIC cover).
+- Purpose: while a TOR profile runs, every packet leaving the host uid that did not enter the
+  profile's SOCKS port (QUIC-via-Gecko class, forgotten code paths) is captured by a null
+  VpnService tunnel and dropped. Capture is EXCLUSIVE and uid-scoped:
+  `setBlocking(true) + addAllowedApplication(own pkg)`. **Without those two a VpnService
+  captures the WHOLE DEVICE, not just our uid — first version of open() had exactly that bug.**
+  Loopback (our SOCKS funnel) is never captured; DNS via netd runs as root uid → unaffected
+  (the standing "invisible DNS" non-goal is unchanged).
+- Components: `LeakGuardService` (VpnService; own process `:leak_guard`; default route + drain
+  thread = null sink), `IGuard.aidl` + `cpp/Hook/GuardHook.cpp` (libc `socket()` hook,
+  installed ONLY in `:phantom_tor` via `NativeCore.enableTorGuard`; every new AF_INET socket
+  is shipped as a ParcelFileDescriptor over binder to the guard process, which calls
+  `VpnService.protect(fd.getFd())` — a Binder-transferred PFD is a dup of the SAME socket, so
+  protecting the receiver's copy marks tor's ORCONN and it bypasses capture). Without that
+  round-trip the guard eats tor itself (same uid). JNI entries: `setGuardBinder`/
+  `enableTorGuard` (BoxCore.cpp). `onBind` MUST hand `super.onBind()` to the
+  `android.net.VpnService` action (system management/onRevoke) and only return the IGuard
+  stub to same-uid helpers.
+- Lifecycle = `TunnelManager.evaluateGuard()`: arms only while the running profile set is
+  PURE TOR. NONE disarms it (direct-by-design); **CUSTOM_PROXY also disarms it** — sing-box's
+  upstream hop is dialed from our own `:black` uid and Go dials raw syscalls (not libc), so
+  that socket cannot be protect()ed: guard up would kill every CUSTOM tunnel. One shared uid
+  means any NONE/CUSTOM straggler disables the guard for all (TODO(multi-profile) per-uid).
+- Constraints discovered: SDK stubs have NO `protect(FileDescriptor)` overload — only
+  int/Socket/DatagramSocket; `ParcelFileDescriptor.getFd()` is API 30+ → guard refuses to arm
+  below Android 11 (an arm without a working tor bypass would starve the daemon, worse than
+  no guard). First use needs ONE user consent tap (system dialog launched from the service —
+  background-activity launch only works because BlackBox holds SYSTEM_ALERT_WINDOW; consent
+  persists afterwards).
+- Manifest: **exactly ONE VpnService-intent-filter service per package** — Android 12's
+  consent resolver (VpnUtils.getVpnInfo) fails when multiple services match the action.
+  Upstream `ProxyVpnService`'s intent-filter + BIND_VPN_SERVICE permission were REMOVED for
+  this (its `ClientConfiguration.useVpnNetwork` switch is never set → dead path);
+  `LeakGuardService` is now the package's only VPN service (`exported=true` +
+  BIND_VPN_SERVICE = the standard pattern; same-uid binds pass the permission check).
+- Startup race handled: PhantomTorService binds the guard with flags=0 (never auto-create —
+  TunnelManager owns the lifecycle; bindService into a not-yet-running service returns FALSE
+  silently and nothing retries → own 3 s retry loop), and the tor thread waits up to 3 s for
+  binder attach before starting tor (unprotected early ORCONNs would otherwise get dropped).
+- Known Stage-A trade-offs (deliberate, in code comments): while armed, the launcher UI's own
+  traffic (osmdroid map tiles!) also dies — same uid; DNS-over-VPN (Stage B) not done; no
+  settings UI for the consent/always-on pointer yet; MIUI screen-off kill of `:leak_guard`
+  joins the existing `:black` heartbeat TODO (guard dying silently = all virtual traffic
+  drops, the loudest possible failure — watch it first in the field).
 
 ### Per-profile language/locale spoofing (`LocaleSpoofer`) — VERIFIED on device (2026-11-19)
 - `SpoofConfig` **v6** adds `prefLanguage` (BCP-47, default `en`); `spoofLocale()` combines it

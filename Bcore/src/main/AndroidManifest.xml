@@ -541,24 +541,41 @@
             android:exported="false"
             android:process=":phantom_tor2" />
 
+        <!-- Null-VPN leak guard (see LeakGuardService): drops every packet this uid sends
+             outside the profile's SOCKS port. Own process so the tun + drain thread are
+             isolated from engine code. exported=true + BIND_VPN_SERVICE is the standard VPN
+             pattern: ConnectivityService (system) binds this service to manage the tunnel.
+             :phantom_tor binds it (same uid passes the permission check) to VPN-protect
+             tor's own sockets via IGuard.
+             NOTE: exactly ONE VpnService-filtered service per package — Android 12's VPN
+             consent resolver (VpnUtils.getVpnInfo) fails when multiple services match the
+             action, which is why upstream ProxyVpnService's filter below was removed. -->
+        <service
+            android:name="top.niunaijun.blackbox.fake.spoof.LeakGuardService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":leak_guard">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".app.LauncherActivity"
             android:excludeFromRecents="true"
             android:theme="@style/LauncherTheme" />
 
+        <!-- Upstream BlackBox "VPN network mode" (ClientConfiguration.useVpnNetwork — a switch
+             nothing ever sets, so this path is dead here). Its android.net.VpnService intent-filter
+             and BIND_VPN_SERVICE are REMOVED: Android 12's VPN consent resolver refuses a package
+             whose manifest exposes more than one VPN-filtered service, and LeakGuardService is
+             this package's one real VPN service. The component stays declared so upstream code
+             paths still resolve; it can never establish (requireValidInterface fails). -->
         <service
             android:name="top.niunaijun.blackbox.proxy.ProxyVpnService"
             android:enabled="true"
             android:exported="false"
-            android:permission="android.permission.BIND_VPN_SERVICE"
-            android:foregroundServiceType="specialUse">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
-                android:value="true" />
-        </service>
+            android:foregroundServiceType="specialUse" />
 
 
         <activity

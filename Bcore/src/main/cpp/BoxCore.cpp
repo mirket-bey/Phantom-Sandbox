@@ -145,6 +145,18 @@ bool disableResourceLoading(JNIEnv *env, jclass clazz) {
 
 extern "C" void spoof_set_props(const char **kv, int pairs);
 
+// GuardHook (Hook/GuardHook.cpp) — VPN socket protection for the Tor daemon process.
+void GuardHook_setBinder(JNIEnv *env, jobject binder);
+void GuardHook_install(JNIEnv *env);
+
+void setGuardBinder(JNIEnv *env, jclass clazz, jobject binder) {
+    GuardHook_setBinder(env, binder);
+}
+
+void enableTorGuard(JNIEnv *env, jclass clazz) {
+    GuardHook_install(env);
+}
+
 void setBuildProps(JNIEnv *env, jclass clazz, jobjectArray array) {
     if (array == nullptr) return;
     jsize len = env->GetArrayLength(array);
@@ -192,6 +204,8 @@ static JNINativeMethod gMethods[] = {
         {"enableIO",   "()V",                                     (void *) enableIO},
         {"enableNetBridge","(Ljava/lang/String;)V",               (void *) enableNetBridge},
         {"setProcLocale","(Ljava/lang/String;)V",                 (void *) setProcLocale},
+        {"setGuardBinder","(Ljava/lang/Object;)V",                (void *) setGuardBinder},
+        {"enableTorGuard","()V",                                  (void *) enableTorGuard},
         {"init",       "(I)V",                                    (void *) init},
 };
 

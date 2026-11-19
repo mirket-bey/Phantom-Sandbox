@@ -43,8 +43,74 @@ public class PhantomTorService extends Service {
         System.loadLibrary("phantotor");
     }
 
+    /** Re-attempt interval while the guard isn't up yet: bindService with flags=0 is a
+     *  no-op (returns false) while the service isn't running — nothing retries it for us. */
+    private static final long GUARD_RETRY_MS = 3000;
+    /** How long the tor thread waits for the guard binder to attach before starting anyway. */
+    private static final long GUARD_ATTACH_WAIT_MS = 3000;
+
     private volatile boolean torStarting;
     private volatile String lastLogPath;
+    private android.os.Handler guardHandler;
+    private volatile boolean guardAttached;
+
+    /**
+     * Passive waiter for the LeakGuardService: no AUTO_CREATE, so binding never starts the
+     * guard by itself; when TunnelManager does arm it, we receive its IGuard and VPN-protect
+     * every socket tor opens afterwards (without that, the guard's null-VPN would eat the
+     * daemon's own ORCONN circuits — same uid). Inert (pass-through) while unbound.
+     */
+    private final android.content.ServiceConnection guardConn = new android.content.ServiceConnection() {
+        @Override
+        public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {
+            guardAttached = true;
+            // Pass the IGuard interface object itself — NOT asBinder(): modern AIDL's
+            // Stub.Proxy doesn't extend Binder, so asBinder() would hand native a bare
+            // BinderProxy with no protectFd() method ("method not found" on device).
+            top.niunaijun.blackbox.core.NativeCore.setGuardBinder(
+                    IGuard.Stub.asInterface(service));
+            Log.i(TAG, "leak guard binder attached — tor sockets will be VPN-protected");
+        }
+
+        @Override
+        public void onServiceDisconnected(android.content.ComponentName name) {
+            guardAttached = false;
+            top.niunaijun.blackbox.core.NativeCore.setGuardBinder(null);
+            if (guardHandler != null) {
+                guardHandler.postDelayed(PhantomTorService.this::bindGuard, GUARD_RETRY_MS); // rebind
+            }
+        }
+    };
+
+    private void bindGuard() {
+        boolean queued = false;
+        try {
+            // flags=0: never auto-create — TunnelManager owns the guard's lifecycle (binding
+            // must not keep it alive past its release()). Retry ourselves until attached.
+            queued = bindService(new Intent(this, LeakGuardService.class), guardConn, 0);
+        } catch (Exception ignored) {
+        }
+        if (!queued && !guardAttached && guardHandler != null) {
+            guardHandler.postDelayed(this::bindGuard, GUARD_RETRY_MS);
+        }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        // This process may not have run the full engine init; the hook lives in libblackbox.
+        try {
+            System.loadLibrary("blackbox");
+        } catch (Throwable ignored) {
+        }
+        try {
+            top.niunaijun.blackbox.core.NativeCore.enableTorGuard();
+        } catch (Throwable t) {
+            Log.w(TAG, "tor guard hook unavailable", t);
+        }
+        guardHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        bindGuard();
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -149,6 +215,20 @@ public class PhantomTorService extends Service {
 
         lastLogPath = logPath;
         Thread torThread = new Thread(() -> {
+            // Startup race: TunnelManager arms the guard around the same moment this process
+            // comes up. If tor opens ORCONNs before the guard binder attaches, those sockets
+            // are captured and dropped (tor recovers via relay retries, but bootstrap gets
+            // slow/flaky). Wait briefly for the attach; start anyway on timeout — the guard
+            // may legitimately never arrive (consent not granted), and stalling tor for it
+            // would be worse than a few dropped first sockets.
+            long deadline = System.currentTimeMillis() + GUARD_ATTACH_WAIT_MS;
+            while (!guardAttached && System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
             int rc;
             try {
                 rc = nativeRun(finalArgv, logPath);
@@ -176,7 +256,8 @@ public class PhantomTorService extends Service {
     public void onDestroy() {
         // tor cannot be stopped in-process; ending the process is the shutdown path.
         breadcrumb(lastLogPath, "onDestroy (service stopped from outside?)");
-        Process.killProcess(Process.myPid());
+        guardHandler = null; // pending rebind/retry posts die with the process; and killing
+        Process.killProcess(Process.myPid()); // this also implicitly releases the guard bind
     }
 
     static native int nativeRun(String[] argv, String logPath);

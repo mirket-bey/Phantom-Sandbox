@@ -39,6 +39,19 @@ public class VpnCommonProxy {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // Host processes (no virtual app bound — e.g. :leak_guard, which IS a host process
+            // with these binder hooks installed) must pass through untouched: the component
+            // rewrite below exists to host a SANDBOXED app's VPN via ProxyVpnService, and
+            // rewriting our own LeakGuardService's establish gets it rejected by the system
+            // ("ProxyVpnService does not require android.permission.BIND_VPN_SERVICE").
+            String virtualPkg = null;
+            try {
+                virtualPkg = BActivityThread.getAppPackageName();
+            } catch (Throwable ignored) {
+            }
+            if (virtualPkg == null) {
+                return method.invoke(who, args);
+            }
             VpnConfigContext vpnConfigContext = BRVpnConfig.get(args[0]);
             vpnConfigContext._set_user(ProxyVpnService.class.getName());
 

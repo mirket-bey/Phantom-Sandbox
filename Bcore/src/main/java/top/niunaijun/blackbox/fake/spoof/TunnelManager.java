@@ -35,7 +35,35 @@ public final class TunnelManager {
      */
     private static final Map<Integer, Integer> TOR_SLOTS = new ConcurrentHashMap<>();
 
+    /**
+     * Profiles currently running in NONE mode (direct by design). The leak guard captures the
+     * whole host uid — it would strangle NONE traffic too, so the guard only arms while NO
+     * profile is in NONE mode. TODO(multi-profile): per-profile VPN scoping (package-granular
+     * addAllowedApplication cannot express this — same package).
+     */
+    private static final Map<Integer, Boolean> NONE_USERS = new ConcurrentHashMap<>();
+
+    /**
+     * Profiles currently running in CUSTOM_PROXY mode. The guard must not arm while one runs:
+     * sing-box's upstream hop to the user's proxy server is dialed from our own :black uid and
+     * the guard would capture and drop it (Go's raw-syscall sockets can't be protect()ed via
+     * the libc hook). So the guard protects TOR profiles only for now; CUSTOM profiles keep
+     * working on the v1 bridge with its leaks unchanged.
+     */
+    private static final Map<Integer, Boolean> CUSTOM_USERS = new ConcurrentHashMap<>();
+
     private TunnelManager() {}
+
+    /** Arm the leak guard only for a pure-TOR set of running profiles (see NONE_USERS /
+     *  CUSTOM_USERS for why every other mode must keep the guard off). */
+    private static synchronized void evaluateGuard() {
+        boolean want = !ACTIVE.isEmpty() && NONE_USERS.isEmpty() && CUSTOM_USERS.isEmpty();
+        if (want) {
+            LeakGuardService.ensureRunning(BlackBoxCore.getContext());
+        } else {
+            LeakGuardService.release(BlackBoxCore.getContext());
+        }
+    }
 
     /** Call when a process of a profile starts. Cancels any pending shutdown; starts the tunnel if idle. */
     public static void onProcessStarted(int userId) {
@@ -49,8 +77,16 @@ public final class TunnelManager {
         TunnelConfig cfg = configFor(userId);
         if (cfg.mode == TunnelConfig.Mode.NONE) {
             ACTIVE.remove(userId);
+            NONE_USERS.put(userId, Boolean.TRUE);
+            evaluateGuard(); // NONE active: release guard so this profile can still go direct
             Log.i(TAG, "Tunnel mode is NONE for userId=" + userId + ", no tunnel started");
             return;
+        }
+        NONE_USERS.remove(userId);
+        if (cfg.mode == TunnelConfig.Mode.CUSTOM_PROXY) {
+            CUSTOM_USERS.put(userId, Boolean.TRUE); // blocks the guard; see CUSTOM_USERS docs
+        } else {
+            CUSTOM_USERS.remove(userId);
         }
         boolean wantsTor = cfg.mode == TunnelConfig.Mode.TOR;
         final int torSlot;
@@ -73,6 +109,7 @@ public final class TunnelManager {
         // Tell any already-started virtual processes (NetBridge hook) that a tunnel is coming;
         // their blocked connect() calls proceed once the state flips to READY below.
         TunnelState.write(userId, TunnelState.State.STARTING, -1);
+        evaluateGuard(); // tunnel wanted now -> arm the leak guard (unless a NONE profile runs)
         SCHEDULER.execute(() -> {
             SingBoxTunnel tunnel = new SingBoxTunnel(userId);
             try {
@@ -151,6 +188,11 @@ public final class TunnelManager {
         ScheduledFuture<?> future = SCHEDULER.schedule(() -> stop(userId),
                 TunnelConfig.IDLE_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
         PENDING_SHUTDOWN.put(userId, future);
+        // A NONE/CUSTOM profile that just died no longer blocks the guard; a TOR profile keeps
+        // it armed until its own idle shutdown. Re-evaluate both ways.
+        NONE_USERS.remove(userId);
+        CUSTOM_USERS.remove(userId);
+        evaluateGuard();
     }
 
     /**
@@ -179,6 +221,9 @@ public final class TunnelManager {
         // Virtual processes that outlive the tunnel (shouldn't normally happen) must see
         // OFF and fail closed rather than keep waiting on a dead port.
         TunnelState.write(userId, TunnelState.State.OFF, -1);
+        NONE_USERS.remove(userId);
+        CUSTOM_USERS.remove(userId);
+        evaluateGuard(); // last tunnel out -> release the guard (battery hygiene)
     }
 
     /** The profile's tunnel settings, from tunnel.json (defaults to NONE when absent). */

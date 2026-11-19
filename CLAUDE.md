@@ -314,12 +314,13 @@ from the user:
   class literal would run PhantomTorService's static initializer
   (`System.loadLibrary("phantotor")`) in the caller process, which must never
   have tor loaded.
-- One shared daemon serves all TOR profiles: `SocksPort
-  127.0.0.1:39050 IsolateSOCKSAuth` → per-profile circuits/exit IPs (creds:
-  user `phantom<userId>`, pass = profile androidId). sing-box TOR outbound =
-  socks5 to 39050 with those creds. `TunnelManager` enforces
-  `DEFAULT_TOR_MAX_CIRCUITS` device-wide; profiles past the cap get NO tunnel
-  rather than a silent direct fallback.
+- Per-profile daemon SLOTS (as of 2026-11-18): `TorDaemon.MAX_SLOTS =
+  DEFAULT_TOR_MAX_CIRCUITS`; slot N = process `:phantom_tor` / `:phantom_tor2`
+  (`PhantomTorService` / empty subclass `PhantomTorService2`, both in the
+  manifest) on port 39050+N. Each slot serves one TOR profile (creds user
+  `phantom<userId>`, pass = profile androidId; `IsolateSOCKSAuth` keeps
+  circuits isolated). `TunnelManager.reserveTorSlot()` enforces the cap;
+  profiles past the cap get NO tunnel rather than a silent direct fallback.
 - **Entry-point name trap (already paid for once, see comment in
   PhantomTor.c):** tor 0.4.8's embed API is `tor_run_main(cfg)`; `tor_main()`
   is the classic CLI wrapper — passing the cfg struct to it makes tor treat
@@ -370,6 +371,65 @@ from the user:
   looks like "proxy closed connection" through a live forward. On this
   Xiaomi, screen-off freezes things within a minute —
   `adb shell svc power stayon true` before tunnel tests.
+### Tor config via torrc + geoip + exit policy (2026-11-18/19, cost a whole evening)
+- **tor config now goes through a `torrc` FILE** (`files/tor<slot>/torrc`,
+  argv is just `tor -f <file>`), not CLI args: tor 0.4.8's embedded
+  `tor_run_main` CLI parser mis-pairs multi-token options — `--Log notice
+  stderr` shifted pairing so a later value token became a valueless option
+  ("Command-line option '1' with no value. Failing." → `tor_run_main`
+  returns -1 instantly, daemon self-kills in ~1s).
+- **tor logs NOTHING by default in this embedding**, and its startup notices
+  go to **stdout**, not stderr. `nativeRun` now dup2's BOTH fds onto
+  `tor.log` before anything else — that channel is our only tor telemetry,
+  because **MIUI swallows this process's logcat lines entirely** (sometimes
+  for whole runs, INFO through ERROR alike). Java-side death-path telemetry
+  therefore writes `files/tor<slot>/boot-trace.log` breadcrumbs — trust
+  those files, not logcat, for `:phantom_tor`.
+- **geoip trap:** the vendored libtor's compiled-in geoip paths point at
+  tor's build machine (`/opt/tor-reproducer/...`), which exists nowhere on
+  device. Without geoip, `ExitNodes {cc}`/`ExcludeNodes` silently filters
+  EVERY exit → tor hangs at "Bootstrapped 50%" with "0% of exit bw" and
+  app connections never get a circuit (this was the original "sites freeze"
+  bug of 2026-11-18). Fix: official geoip/geoip6 from tor tag `tor-0.4.8.14`
+  shipped as `Bcore/src/main/assets/tor/` (sha256 of downloads: geoip
+  `3f06cd7c336c1b0d18f450085ce6930265dcd36ecb5040f0cfa73a5f9c7ef411`, geoip6
+  `010794a182724865a873fd0c7471ec8b381bb0aa43cf5297fb57d2ccbf668c61`),
+  extracted per slot when exit filtering is active; torrc then gets
+  `GeoIPFile`/`GeoIPv6File`.
+- **Exit policy (user decision 2026-11-19):** per-profile region pinning is
+  OFF; `PhantomTorService.EXIT_COUNTRY_ALLOWLIST = "{nl},{de},{us}"` +
+  `StrictNodes 1` for all profiles ("" = global pool). Single-country pools
+  proved unusable: US-only exits are dominated by overloaded/flaky ASes
+  (Quintex 204.8.96.x, Unredacted 23.191.x) → 15s-per-exit churn, page
+  loads died after ~125s. Upgrade path: curated fingerprint list per
+  country (Onionoo stable+fast) instead of raw `{cc}` matching.
+- Also seen: tor 0.4.8.14 warns "recommended protocols missing (Desc=3-4,
+  Microdesc=3, Relay=5-6) ... will eventually stop working" — plan a
+  libtor.so version refresh before that bites.
+- **Verified 2026-11-19 07:55:** virtual Firefox on ip.sb shows a German
+  (185.220.101.x) exit while the phone's real IP is 78.169.x.x — with the
+  QUIC fix below in place, the whole chain is clean.
+
+### QUIC/HTTP3 leak — the "shows Turkey" mystery (2026-11-19)
+- Firefox fetched QUIC-capable sites (Google, Cloudflare-fronted ip.sb /
+  whatismyipaddress.com) over raw UDP that **bypassed the libc `connect`
+  hook** — those pages saw the real Turkish IP while TCP-only sites saw the
+  correct Tor exit. The hook's UDP policy (ECONNREFUSED on dgram
+  connect/sendto) never fired for Gecko's QUIC sockets: Gecko's UDP path
+  evidently doesn't go through the hooked libc entry points (v2 TODO: also
+  hook `syscall()` and route SYS_CONNECT/SYS_SENDTO, or accept defeat and
+  tunnel UDP via SOCKS5 UDP-Associate).
+- **Ship-block for Firefox specifically:** `user.js` in the sandboxed
+  profile now sets `network.http.http3.enable=false` — NOTE the pref name:
+  `network.http.http3.enabled` (with d) is the OLD/WRONG name and does
+  NOTHING; cost another 2 test rounds. Also cleared `alt-svc-service`.
+  Debugging note: pages can ALSO render stale from Firefox disk cache or
+  session restore with zero network activity — always check the NetBridge
+  `redirected` log for the load window before believing a page.
+- Related hygiene bug found the same night: MIUI killed the `:black` core
+  process while the screen was off → sing-box died silently, `bridge-<uid>.json`
+  stayed `"state":"ready"` with a dead port. TODO: heartbeat `updatedAt`
+  from TunnelManager and have NetBridge treat a stale file as not-ready.
 - Still TODO in this area: sing-box log capture (its own logs go to the
   CommandClient log stream, not logcat; crash file path above is the only
   current window), ~~TOR outbound~~ (done — see "Tor daemon" above), fallback proxy list
@@ -494,7 +554,9 @@ from the user:
   Tor exits have no IPv6 → those connections fail (v4-mapped `::ffff:x` is
   correctly unwrapped to ATYP=1 v4 first); sing-box inbound has no auth (any
   local app could use a profile's port) → v2 password, hook already speaks
-  RFC1929, state file has the `user`/`pass` fields ready.
+  RFC1929, state file has the `user`/`pass` fields ready; and Gecko's
+  QUIC/HTTP3 UDP path bypasses the hook entirely (see "QUIC/HTTP3 leak"
+  section above — Firefox is held off via user.js, other apps are NOT).
 - Also added: `IOCore` rule for `/storage/self` (modern per-app alias of the
   emulated tree) — without it an app spelling that path explicitly bypassed
   per-profile external-storage isolation. Per-profile `Android/data` +

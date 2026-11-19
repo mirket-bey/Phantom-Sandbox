@@ -22,3 +22,6 @@
 .cxx
 local.properties
 /app/release/
+# Rebuilt locally from upstream sing-box v1.14.4 (see CLAUDE.md); 56 MB, don't commit.
+libbox/libbox.aar
+/libbox/build/

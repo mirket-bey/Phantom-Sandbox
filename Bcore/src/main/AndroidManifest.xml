@@ -526,6 +526,21 @@
             android:process="@string/black_box_service_name"
             android:foregroundServiceType="specialUse" />
 
+        <!-- Tor daemon: one tor instance per process (tor library constraint), so it gets
+             its own process; start/stop lifecycle = process lifecycle. See PhantomTorService. -->
+        <service
+            android:name="top.niunaijun.blackbox.fake.spoof.PhantomTorService"
+            android:exported="false"
+            android:process=":phantom_tor" />
+
+        <!-- Second Tor daemon slot (TorDaemon.MAX_SLOTS == 2): empty subclass of
+             PhantomTorService in a distinct process, so two TOR profiles can pin different
+             exit countries. Keep in sync with TorDaemon.MAX_SLOTS / daemonIntent(). -->
+        <service
+            android:name="top.niunaijun.blackbox.fake.spoof.PhantomTorService2"
+            android:exported="false"
+            android:process=":phantom_tor2" />
+
         <activity
             android:name=".app.LauncherActivity"
             android:excludeFromRecents="true"

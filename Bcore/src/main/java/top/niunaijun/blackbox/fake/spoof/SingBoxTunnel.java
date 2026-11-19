@@ -86,7 +86,7 @@ final class SingBoxTunnel implements CommandServerHandler {
         return socksPort;
     }
 
-    synchronized void start(TunnelConfig cfg, String torUser, String torPass) throws Exception {
+    synchronized void start(TunnelConfig cfg, String torUser, String torPass, int torSocksPort) throws Exception {
         if (commandServer != null) {
             // TunnelManager tracks lifecycle state; arriving here while running means a race
             // between a process start and a pending shutdown. Treat as success, don't double-start.
@@ -95,7 +95,7 @@ final class SingBoxTunnel implements CommandServerHandler {
         }
         ensureLibboxSetup();
         int port = Libbox.availablePort(BASE_PORT + userId * PORTS_PER_PROFILE);
-        String config = buildConfig(port, cfg, torUser, torPass);
+        String config = buildConfig(port, cfg, torUser, torPass, torSocksPort);
 
         CommandServer server = new CommandServer(this, new LibboxStubPlatformInterface());
         server.start();
@@ -133,7 +133,8 @@ final class SingBoxTunnel implements CommandServerHandler {
     }
 
     /** Builds a sing-box JSON config: one SOCKS5 inbound, one outbound from the profile mode. */
-    static String buildConfig(int socksPort, TunnelConfig cfg, String torUser, String torPass) throws JSONException {
+    static String buildConfig(int socksPort, TunnelConfig cfg, String torUser, String torPass,
+                              int torSocksPort) throws JSONException {
         JSONObject log = new JSONObject();
         log.put("level", "warning");
 
@@ -161,7 +162,7 @@ final class SingBoxTunnel implements CommandServerHandler {
         inbounds.put(socksIn6);
 
         JSONArray outbounds = new JSONArray();
-        outbounds.put(buildOutbound(cfg, torUser, torPass));
+        outbounds.put(buildOutbound(cfg, torUser, torPass, torSocksPort));
 
         JSONObject root = new JSONObject();
         root.put("log", log);
@@ -170,7 +171,8 @@ final class SingBoxTunnel implements CommandServerHandler {
         return root.toString();
     }
 
-    private static JSONObject buildOutbound(TunnelConfig cfg, String torUser, String torPass) throws JSONException {
+    private static JSONObject buildOutbound(TunnelConfig cfg, String torUser, String torPass,
+                                            int torSocksPort) throws JSONException {
         switch (cfg.mode) {
             case CUSTOM_PROXY:
                 return parseProxyUrl(cfg.customProxyUrl);
@@ -181,16 +183,17 @@ final class SingBoxTunnel implements CommandServerHandler {
                     // so fail the start instead.
                     throw new JSONException("TOR mode requested without daemon credentials");
                 }
-                // The shared TorDaemon's loopback SOCKS. Distinct username/password per
-                // profile -> tor's IsolateSOCKSAuth builds separate circuits per profile
-                // (separate exit IPs). While tor is still bootstrapping, connections to
-                // this port wait inside tor or fail per-attempt; sing-box keeps working
-                // once bootstrap completes, no restart needed.
+                // This profile's dedicated TorDaemon slot's loopback SOCKS (each TOR
+                // profile gets its own daemon so it can pin its own exit country).
+                // Distinct username/password per profile -> tor's IsolateSOCKSAuth keeps
+                // circuits isolated even within a slot. While tor is still bootstrapping,
+                // connections to this port wait inside tor or fail per-attempt; sing-box
+                // keeps working once bootstrap completes, no restart needed.
                 JSONObject tor = new JSONObject();
                 tor.put("type", "socks");
                 tor.put("tag", "out");
                 tor.put("server", "127.0.0.1");
-                tor.put("server_port", TorDaemon.SOCKS_PORT);
+                tor.put("server_port", torSocksPort);
                 tor.put("version", "5");
                 tor.put("username", torUser);
                 tor.put("password", torPass);

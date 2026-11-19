@@ -27,12 +27,13 @@ public final class TunnelManager {
     /** Started tunnels, keyed by profile. Absent while a start is still in flight. */
     private static final Map<Integer, SingBoxTunnel> RUNNING = new ConcurrentHashMap<>();
     /**
-     * Profiles currently holding a Tor slot (i.e. their tunnel runs in TOR mode). The
-     * size of this map is the device-wide Tor concurrency the product design caps at
-     * TunnelConfig.DEFAULT_TOR_MAX_CIRCUITS: a single device running many parallel Tor
-     * circuits/instances is itself a fingerprintable signal.
+     * Profiles currently holding a Tor daemon slot: userId -> TorDaemon slot. The size of
+     * this map is the device-wide Tor concurrency the product design caps at
+     * TunnelConfig.DEFAULT_TOR_MAX_CIRCUITS (= the number of daemon slots): a single device
+     * running many parallel Tor instances is itself a fingerprintable signal. Each slot is
+     * one tor process with its own ExitNodes pinning (per-profile exit country).
      */
-    private static final Map<Integer, Boolean> TOR_PROFILES = new ConcurrentHashMap<>();
+    private static final Map<Integer, Integer> TOR_SLOTS = new ConcurrentHashMap<>();
 
     private TunnelManager() {}
 
@@ -52,13 +53,22 @@ public final class TunnelManager {
             return;
         }
         boolean wantsTor = cfg.mode == TunnelConfig.Mode.TOR;
-        if (wantsTor && !reserveTorSlot(userId, cfg.torMaxCircuits)) {
-            ACTIVE.remove(userId);
-            Log.e(TAG, "Tor slot cap (" + cfg.torMaxCircuits + ") already used by other profiles;"
-                    + " not starting tunnel for userId=" + userId
-                    + " — traffic deliberately does NOT silently fall back to direct");
-            TunnelState.write(userId, TunnelState.State.FAILED, -1);
-            return;
+        final int torSlot;
+        final String exitCountry;
+        if (wantsTor) {
+            torSlot = reserveTorSlot(userId, cfg.torMaxCircuits);
+            if (torSlot < 0) {
+                ACTIVE.remove(userId);
+                Log.e(TAG, "Tor slot cap (" + cfg.torMaxCircuits + ") already used by other profiles;"
+                        + " not starting tunnel for userId=" + userId
+                        + " — traffic deliberately does NOT silently fall back to direct");
+                TunnelState.write(userId, TunnelState.State.FAILED, -1);
+                return;
+            }
+            exitCountry = exitCountryFor(userId);
+        } else {
+            torSlot = -1;
+            exitCountry = "";
         }
         // Tell any already-started virtual processes (NetBridge hook) that a tunnel is coming;
         // their blocked connect() calls proceed once the state flips to READY below.
@@ -68,12 +78,12 @@ public final class TunnelManager {
             try {
                 String torUser = null, torPass = null;
                 if (wantsTor) {
-                    TorDaemon.ensureRunning(BlackBoxCore.getContext());
+                    TorDaemon.ensureRunning(BlackBoxCore.getContext(), torSlot, exitCountry);
                     // Stable distinct credentials per profile -> isolated circuits/exit IPs.
                     torUser = "phantom" + userId;
                     torPass = SpoofStore.get(userId).androidId;
                 }
-                tunnel.start(cfg, torUser, torPass);
+                tunnel.start(cfg, torUser, torPass, TorDaemon.socksPort(torSlot));
                 RUNNING.put(userId, tunnel);
                 TunnelState.write(userId, TunnelState.State.READY, tunnel.getSocksPort());
             } catch (Exception e) {
@@ -87,19 +97,45 @@ public final class TunnelManager {
         });
     }
 
-    /** True if a Tor slot was taken (at most maxActive profiles may use Tor concurrently). */
-    private static synchronized boolean reserveTorSlot(int userId, int maxActive) {
-        if (TOR_PROFILES.size() >= maxActive) {
-            return false;
+    /** The daemon slot taken for this profile, or -1 if every slot is held by another profile. */
+    private static synchronized int reserveTorSlot(int userId, int maxActive) {
+        Integer existing = TOR_SLOTS.get(userId);
+        if (existing != null) {
+            return existing;
         }
-        TOR_PROFILES.put(userId, Boolean.TRUE);
-        return true;
+        if (TOR_SLOTS.size() >= Math.min(maxActive, TorDaemon.MAX_SLOTS)) {
+            return -1;
+        }
+        for (int slot = 0; slot < TorDaemon.MAX_SLOTS; slot++) {
+            if (!TOR_SLOTS.containsValue(slot)) {
+                TOR_SLOTS.put(userId, slot);
+                return slot;
+            }
+        }
+        return -1;
     }
 
     private static synchronized void releaseTorSlot(int userId) {
-        TOR_PROFILES.remove(userId);
-        if (TOR_PROFILES.isEmpty()) {
-            TorDaemon.shutdown(BlackBoxCore.getContext());
+        Integer slot = TOR_SLOTS.remove(userId);
+        if (slot != null) {
+            TorDaemon.shutdown(BlackBoxCore.getContext(), slot);
+        }
+    }
+
+    /**
+     * Country the profile's Tor exit must be in: the map-picked region (SpoofConfig.countryId
+     * is already an ISO alpha-2 key of CountryCatalog). The region is what every other identity
+     * layer (time zone, locale, MCC, fake coordinates) pretends to be — an exit in another
+     * country contradicts it (site cross-checks IP-geo vs locale/time), so tor must exit there.
+     * "" (no region configured) = random exit: the previous v1 behavior.
+     */
+    private static String exitCountryFor(int userId) {
+        try {
+            String countryId = SpoofStore.get(userId).countryId;
+            return countryId == null ? "" : countryId;
+        } catch (Exception e) {
+            Log.w(TAG, "exit country lookup failed for userId=" + userId + ", leaving exit unpinned", e);
+            return "";
         }
     }
 
@@ -137,10 +173,9 @@ public final class TunnelManager {
         if (tunnel != null) {
             tunnel.stop();
         }
-        if (TOR_PROFILES.remove(userId) != null && TOR_PROFILES.isEmpty()) {
-            // Last Tor profile left: bring the shared daemon down (its process exits).
-            TorDaemon.shutdown(BlackBoxCore.getContext());
-        }
+        // Release this profile's daemon slot (no-op if it wasn't a TOR profile); the slot's
+        // tor process exits with it.
+        releaseTorSlot(userId);
         // Virtual processes that outlive the tunnel (shouldn't normally happen) must see
         // OFF and fail closed rather than keep waiting on a dead port.
         TunnelState.write(userId, TunnelState.State.OFF, -1);

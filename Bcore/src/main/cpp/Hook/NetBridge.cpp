@@ -21,12 +21,19 @@
 // v2 DNS (2026-11-19): getaddrinfo is hooked too. In-process resolvers (native SDKs, Gecko)
 //   get fake IPs from 198.18.0.0/15 (+ fc00::<idx> v6 twins); connect() of a fake IP sends a
 //   SOCKS5 ATYP=3 (domain) CONNECT, so the REAL resolution happens at the tunnel exit.
+// v3 (2026-11-20): android_getaddrinfofornet hooked with the same policy — that is the ONLY
+//   entry point libcore's InetAddress.getAllByName uses (verified on device: libjavacore.so
+//   imports exactly android_getaddrinfofornet + getnameinfo), so the Java/netd DNS class is
+//   closed at the source: the JVM never asks netd for a foreign name anymore.
+//   Signature (verified from the device's arm64 call site, Android 12):
+//     int android_getaddrinfofornet(node, service, hints, unsigned netId, unsigned mark, res)
+//   netId/mark only matter to the real resolver, which we bypass anyway on the fake-IP path.
 //   Still leaking DNS CONTENT (separate classes, each needs its own fix):
-//     - Java InetAddress -> netd unix socket, never passes through this process (dnsproxyd
-//       protocol interception would be needed).
+//     - getnameinfo (reverse DNS / PTR): InetAddress.getHostName() still queries netd; low
+//       priority — leaks the IP, not a hostname the app wants.
 //     - Cronet's async resolver sends raw UDP/53 from the app process — the dgram policy
-//       passes port 53 through by design (v1 QUIC-fallback); parsing those queries would be
-//       the fix. Connections themselves still ride the tunnel (ATYP=1 with real IPs).
+//       passes port 53 through by design (v1 QUIC-fallback); the planned fix is a DoH answer
+//       engine that resolves those queries over the SOCKS funnel and answers at packet level.
 //   No resolver call happens inside the fake-IP path, so the hook cannot recurse.
 //
 // v1 known gaps (deliberate, for shipping):
@@ -310,22 +317,29 @@ static struct addrinfo *make_ai(int family, int socktype, int protocol, uint32_t
 
 static int (*orig_getaddrinfo)(const char *, const char *, const struct addrinfo *,
                                struct addrinfo **) = nullptr;
+static int (*orig_getaddrinfofornet)(const char *, const char *, const struct addrinfo *,
+                                     unsigned, unsigned, struct addrinfo **) = nullptr;
 
-static int new_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints,
-                           struct addrinfo **res) {
-    if (!g_bridge_enabled || !node || !node[0] || !res)
-        return orig_getaddrinfo(node, service, hints, res);
-    if (hints && (hints->ai_flags & (AI_PASSIVE | AI_NUMERICHOST)))
-        return orig_getaddrinfo(node, service, hints, res);
+// True when this lookup must stay on the REAL resolver (bridge off, structurally local
+// lookups, numeric hosts, mDNS). Shared by both Bionic entry points.
+static bool fake_bypass_lookup(const char *node, const struct addrinfo *hints,
+                               struct addrinfo **res) {
+    if (!g_bridge_enabled || !node || !node[0] || !res) return true;
+    if (hints && (hints->ai_flags & (AI_PASSIVE | AI_NUMERICHOST))) return true;
     struct in_addr p4;
     struct in6_addr p6;
-    if (inet_pton(AF_INET, node, &p4) == 1 || inet_pton(AF_INET6, node, &p6) == 1)
-        return orig_getaddrinfo(node, service, hints, res);
+    if (inet_pton(AF_INET, node, &p4) == 1 || inet_pton(AF_INET6, node, &p6) == 1) return true;
     // Local names must keep resolving locally (mDNS device discovery, loopback).
     if (strcmp(node, "localhost") == 0 || strcmp(node, "localhost.localdomain") == 0 ||
         strstr(node, ".local") != nullptr)
-        return orig_getaddrinfo(node, service, hints, res);
+        return true;
+    return false;
+}
 
+// Assigns fake addrs for `node` into *res. `via` names the entry point (test visibility).
+// Returns 0, or EAI_MEMORY on alloc failure.
+static int fake_build_result(const char *node, const struct addrinfo *hints,
+                             struct addrinfo **res, const char *via) {
     uint32_t idx;
     pthread_mutex_lock(&g_fake_lock);
     idx = fake_assign(node);
@@ -352,9 +366,26 @@ static int new_getaddrinfo(const char *node, const char *service, const struct a
     }
     if (!head) return EAI_MEMORY;
     *res = head;
-    LOGD("fake-IP assigned %s -> 198.18.%u.%u (resolves at tunnel exit)", node,
-         ((FAKE_V4_BASE + idx) >> 8) & 0xff, (FAKE_V4_BASE + idx) & 0xff);
+    LOGD("fake-IP assigned %s -> 198.18.%u.%u (resolves at tunnel exit, via %s)", node,
+         ((FAKE_V4_BASE + idx) >> 8) & 0xff, (FAKE_V4_BASE + idx) & 0xff, via);
     return 0;
+}
+
+static int new_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints,
+                           struct addrinfo **res) {
+    if (fake_bypass_lookup(node, hints, res))
+        return orig_getaddrinfo(node, service, hints, res);
+    return fake_build_result(node, hints, res, "getaddrinfo");
+}
+
+// The entry point libcore's InetAddress.getAllByName actually calls (Java resolver class).
+// netId/mark are only meaningful to the real resolver and are dropped on the fake-IP path.
+static int new_getaddrinfofornet(const char *node, const char *service,
+                                 const struct addrinfo *hints, unsigned netId, unsigned mark,
+                                 struct addrinfo **res) {
+    if (fake_bypass_lookup(node, hints, res))
+        return orig_getaddrinfofornet(node, service, hints, netId, mark, res);
+    return fake_build_result(node, hints, res, "android_getaddrinfofornet");
 }
 
 // ---- helpers ----------------------------------------------------------------
@@ -728,9 +759,11 @@ void NetBridge::init(const char *statePath) {
     hook_libc(handle, "close", (void *) new_close, (void **) &orig_close);
     hook_libc(handle, "sendto", (void *) new_sendto, (void **) &orig_sendto);
     hook_libc(handle, "send", (void *) new_send, (void **) &orig_send);
-    // Not in the mandatory set: without it the bridge still works in v1 IP-CONNECT mode,
-    // just without DNS privacy for in-process resolvers.
+    // Not in the mandatory set: without them the bridge still works in v1 IP-CONNECT mode,
+    // just without DNS privacy for the in-process / Java resolvers.
     hook_libc(handle, "getaddrinfo", (void *) new_getaddrinfo, (void **) &orig_getaddrinfo);
+    hook_libc(handle, "android_getaddrinfofornet", (void *) new_getaddrinfofornet,
+              (void **) &orig_getaddrinfofornet);
     xdl_close(handle);
 
     if (!orig_connect || !orig_socket || !orig_close || !orig_sendto || !orig_send) {

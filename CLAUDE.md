@@ -452,7 +452,8 @@ from the user:
   write-side + settings UI, then the native hook that moves virtual-app
   traffic into the profile's port (the `connect()` bridge is **v1 DONE** and
   `getaddrinfo()` fake-IP DNS-through-tunnel **v2 DONE** — see "Per-profile net
-  bridge" below; remaining DNS classes: netd/dnsproxyd + Cronet raw UDP/53).
+  bridge" below; the netd/Java class is DONE — v3 `android_getaddrinfofornet` hook;
+  remaining DNS classes: Cronet raw UDP/53 (+ reverse getnameinfo, low priority).
     It builds **two** AARs: `libbox.aar` (androidapi 24) and `libbox-legacy.aar`
     (androidapi 21, no naive outbound) — project minSdk is 21, so both may be
     needed. NDK 29.0.13846066 works (script prefers 28.0.13004108 but falls
@@ -572,21 +573,28 @@ from the user:
   process), wrap-around eviction logged. Bionic `freeaddrinfo` is a plain
   free-chain walk, so malloc-ing the standard addrinfo shape is safe. Hook is
   optional at install (bridge still works in v1 IP mode without it).
-  STILL LEAKING (separate classes, documented in NetBridge.cpp header):
-  Java `InetAddress` → netd unix socket (libcore calls Bionic's
-  `android_getaddrinfofornet`, a DIFFERENT symbol from the `getaddrinfo` v2 hooks —
-  hooking that one entry point is the planned fix);
-  PLANNED FIX for the DNS classes (user-confirmed plan, 2026-11-19/20): DoH through
-  the profile's own tunnel — intercepted queries are resolved via HTTPS over the
-  SOCKS funnel (loopback, never captured by the guard) so answers come back exit-geo
-  clean and the ISP sees no query names; the Cronet raw-UDP/53 class gets answered
-  at the packet level from that DoH path (or fake-IP), netd class via the hook above.
-  Cronet's async resolver → raw UDP/53 from the app process, passed through by
-  the v1 UDP policy (its CONNECTIONS still ride the tunnel as ATYP=1 with
-  real IPs — IG regression passed). Numeric hosts, `localhost`/`.local` and
-  AI_PASSIVE/AI_NUMERICHOST always go to the original resolver.
-- **v1 known gaps (deliberate, also in code comments):** DNS for netd/Cronet
-  (see v2 note above — in-process resolvers are fixed, these two are not);
+- **Java-resolver DNS class CLOSED (v3, 2026-11-20): WIRED AND TESTED.** libcore's
+  `InetAddress.getAllByName` does NOT call `getaddrinfo` — it calls Bionic's
+  `android_getaddrinfofornet` (verified on device: `libjavacore.so` imports exactly
+  `android_getaddrinfofornet` + `getnameinfo`, nothing else; arm64 call site shows the
+  Android-12 6-arg form `(node, service, hints, netId, mark, res)`). Hooked with the same
+  fake-IP policy (`fake_bypass_lookup` + `fake_build_result` now shared by both entry
+  points; `via getaddrinfo` vs `via android_getaddrinfofornet` in the log names which one
+  fired). Proof (virtual IG, TOR profile, 2026-11-20 19:51): `b-www.facebook.com` resolved
+  `via android_getaddrinfofornet` → fake-IP → `redirected ... (domain, resolved at exit)` —
+  netd never saw the query; IG login screen renders fine over the Java fake-IP path
+  (regression passed). Firefox's `:service` telemetry process caught on the same hook.
+  Remaining DNS classes (NetBridge.cpp header): Cronet raw UDP/53 → PLANNED DoH answer
+  engine (user-confirmed plan, 2026-11-19/20): intercepted queries resolved via HTTPS over
+  the profile's own SOCKS funnel (loopback, never captured by the guard) so answers come
+  back exit-geo clean and the ISP sees no query names; answered at packet level (or
+  fake-IP). Its CONNECTIONS already ride the tunnel (ATYP=1). `getnameinfo` (reverse/PTR,
+  `InetAddress.getHostName()`) still goes to netd — leaks the IP, not a wanted name, low
+  priority. Numeric hosts, `localhost`/`.local` and AI_PASSIVE/AI_NUMERICHOST always go to
+  the original resolver (both hooks share the bypass).
+- **v1 known gaps (deliberate, also in code comments):** DNS for Cronet raw-UDP/53 +
+  reverse `getnameinfo` (in-process AND Java forward resolvers are fixed — v2/v3 notes
+  above; these two remain);
   non-DNS UDP dropped → `TODO(udp)` SOCKS5 UDP-Associate (UoT) — we do NOT want
   UDP dropped forever; PURE-IPv6 destinations handed over as ATYP=4 and most
   Tor exits have no IPv6 → those connections fail (v4-mapped `::ffff:x` is

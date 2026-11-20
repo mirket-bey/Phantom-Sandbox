@@ -28,19 +28,24 @@
 //   Signature (verified from the device's arm64 call site, Android 12):
 //     int android_getaddrinfofornet(node, service, hints, unsigned netId, unsigned mark, res)
 //   netId/mark only matter to the real resolver, which we bypass anyway on the fake-IP path.
-//   Still leaking DNS CONTENT (separate classes, each needs its own fix):
-//     - getnameinfo (reverse DNS / PTR): InetAddress.getHostName() still queries netd; low
-//       priority — leaks the IP, not a hostname the app wants.
-//     - Cronet's async resolver sends raw UDP/53 from the app process — the dgram policy
-//       passes port 53 through by design (v1 QUIC-fallback); the planned fix is a DoH answer
-//       engine that resolves those queries over the SOCKS funnel and answers at packet level.
 //   No resolver call happens inside the fake-IP path, so the hook cannot recurse.
+// v4 (2026-11-20): the raw-UDP/53 class (Cronet/Chromium async resolver and similar SDKs —
+//   they craft DNS packets and sendto() directly, so NO resolver symbol ever fires) is
+//   closed at the packet level: dgram port-53 connect()/sendto() destinations are rewritten
+//   to an in-process fake-DNS responder on loopback that answers A/AAAA from the same
+//   fake-IP table. The query never leaves the phone (loopback is never guard-captured);
+//   the real resolution happens at the tunnel exit when the fake IP is connected.
+//   Remaining DNS surface (documented): getnameinfo reverse/PTR (low priority);
+//   DNS-over-TCP/53 rides the tunnel as ATYP=1 to the REAL server from the exit (safe vs
+//   the ISP, not fake-IP'd); sendmsg bypasses the UDP hooks (pre-existing v1 gap).
 //
 // v1 known gaps (deliberate, for shipping):
 //   - UDP (other than 53/loopback) gets ECONNREFUSED instead of being tunnelled: no SOCKS5
 //     UDP-Associate (UoT) yet. ECONNREFUSED makes QUIC/HTTP3 clients fall back to TCP fast.
 //     We do NOT want UDP dropped forever — a future step must carry UDP over SOCKS5 UoT.
-//   - sendmsg/recvmmsg bypass the UDP drop (not hooked in v1).
+//   - sendmsg is hooked since v4 (it was the v1 UDP bypass). recvmsg/recvmmsg stay
+//     un-hooked: they are receive-side and hold no leak path (replies to faked queries
+//     never leave the process anyway).
 //   - IPv6 is supported towards SOCKS (ATYP 0x04) but most Tor exits have no IPv6.
 //   - sing-box inbound has no auth in v1; state file may carry optional user/pass and the
 //     handshake supports SOCKS5 username/password auth for when the inbound gets one.
@@ -55,6 +60,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -87,6 +93,7 @@ static int (*orig_close)(int) = nullptr;
 static ssize_t (*orig_sendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t) =
         nullptr;
 static ssize_t (*orig_send)(int, const void *, size_t, int) = nullptr;
+static ssize_t (*orig_sendmsg)(int, const struct msghdr *, int) = nullptr;
 
 static bool g_bridge_enabled = false;
 
@@ -283,6 +290,217 @@ static const char *fake_lookup_host(const struct sockaddr *t) {
     }
     pthread_mutex_unlock(&g_fake_lock);
     return host;
+}
+
+// ---- fake-DNS responder (v4, 2026-11-20) --------------------------------------
+//
+// Closes the LAST forward-DNS class: raw-UDP/53 senders (Cronet/Chromium's async resolver
+// and similar SDKs). They never call any Bionic resolver function — which is exactly why
+// the v2/v3 hooks miss them — they hand-craft DNS packets and sendto() them to public
+// name servers from inside the app process. With the guard up those queries were captured
+// and dropped (the component's DNS silently died); with the guard down they leaked to the
+// ISP in cleartext.
+//
+// Fix: a UDP/53 connect()/sendto() is rewritten to an in-process fake-DNS responder on
+// loopback (dual-stack: one :: socket with V6ONLY=0 answers both 127.0.0.1 and ::1
+// clients), which replies from the fake-IP table above. The query never leaves the phone
+// (loopback is never captured by the guard; not even Tor is involved). The app then
+// connect()s the fake IP and the normal ATYP=3 domain CONNECT makes the REAL resolution
+// happen at the tunnel exit — same exit-geo answer, same privacy, zero extra infra.
+// (This is the "fake-IP at packet level" option from the DNS plan: a DoH answer engine
+// over the funnel would resolve the same names at the same exit, for an extra TLS client
+// and a Java bridge — kept as the fallback plan only if some app proves fake-IPs unusable.)
+//
+// Delivery is kernel-mediated on purpose: the app's socket really talks to the responder
+// over loopback, so recv/epoll readiness work without hooking them. Accepted risk (target
+// class verified): unconnected sendto+recvfrom apps see the reply source 127.0.0.1:<port>
+// instead of <server>:53 and would reject it — Chromium uses CONNECTed sockets and does
+// not check. AAAA gets the fc00::idx twin; other qtypes get an empty NOERROR; names the
+// bypass policy excludes (localhost/.local) and malformed queries get SERVFAIL — we never
+// forward anything, fail-closed. DNS-over-TCP/53 is deliberately NOT faked: connect()
+// takes it into the tunnel (ATYP=1 to the real server from the exit) which is already safe.
+
+static pthread_once_t g_dns_once = PTHREAD_ONCE_INIT;
+static int g_dns_fd = -1;                    // responder socket (dual-stack, random port)
+static struct sockaddr_in g_dns4;            // 127.0.0.1:<port> for v4/v4-mapped clients
+static struct sockaddr_in6 g_dns6;           // [::1]:<port> for v6-only clients
+
+// Parses the (single) uncompressed QNAME at offset 12; lowercases it (fake-table keys come
+// from getaddrinfo node names — RFC says case-insensitive) and reads qtype/qclass.
+// Returns the question section's byte length, or -1 (malformed / compressed / too long).
+static int dns_parse_question(const uint8_t *q, int qlen, char *host, size_t hostmax,
+                              uint16_t *qtype, uint16_t *qclass) {
+    size_t i = 12, hlen = 0;
+    host[0] = '\0';
+    while (true) {
+        if (i >= (size_t) qlen) return -1;
+        uint8_t l = q[i];
+        if (l == 0) { i++; break; }
+        if ((l & 0xC0) != 0) return -1; // no label compression allowed in a query
+        if (i + 1 + l > (size_t) qlen) return -1;
+        if (hlen + l + 2 >= hostmax) return -1;
+        if (hlen) host[hlen++] = '.';
+        for (uint8_t k = 1; k <= l; k++) {
+            char c = (char) q[i + k];
+            host[hlen++] = (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
+        }
+        host[hlen] = '\0';
+        i += 1 + l;
+    }
+    if (i + 4 > (size_t) qlen) return -1;
+    *qtype = (uint16_t) ((q[i] << 8) | q[i + 1]);
+    *qclass = (uint16_t) ((q[i + 2] << 8) | q[i + 3]);
+    return (int) (i + 4 - 12);
+}
+
+// Builds the answer for query q (returns byte length, or 0 to drop). Never forwards.
+static int dns_build_response(const uint8_t *q, int qlen, uint8_t *r, int rmax) {
+    if (qlen < 12 || (q[2] & 0x80)) return 0; // too small, or it's already a response
+    uint16_t qd = (uint16_t) ((q[4] << 8) | q[5]);
+    char host[256];
+    uint16_t qtype = 0, qclass = 1;
+    int qsec = dns_parse_question(q, qlen, host, sizeof(host), &qtype, &qclass);
+    bool servfail = (qd != 1 || qsec < 0 || !host[0] ||
+                     strcmp(host, "localhost") == 0 || strstr(host, ".local") != nullptr);
+    if (servfail) qsec = -1; // don't trust an unverified question section for echoing
+    if (rmax < 512) return 0;
+
+    memcpy(r, q, 2);                       // ID echoed
+    r[2] = (uint8_t) (q[2] | 0x80);        // QR
+    r[3] = servfail ? 0x82 : (uint8_t) (q[3] | 0x80); // RA (+SERVFAIL)
+    r[4] = 0; r[5] = servfail ? 0 : 1;     // QDCOUNT
+    r[6] = 0; r[7] = 0;                    // ANCOUNT
+    r[8] = 0; r[9] = 0; r[10] = 0; r[11] = 0;
+    size_t n = 12;
+    if (servfail) return (int) n;
+
+    memcpy(r + n, q + 12, (size_t) qsec);  // question echoed verbatim
+    n += (size_t) qsec;
+
+    if (qtype == 1 || qtype == 28) {       // A / AAAA -> fake-IP twins
+        pthread_mutex_lock(&g_fake_lock);
+        uint32_t idx = fake_assign(host);
+        pthread_mutex_unlock(&g_fake_lock);
+        r[n] = 0xC0; r[n + 1] = 0x0C;      // NAME = pointer to the question (offset 12)
+        size_t a = n + 2;
+        r[a] = (uint8_t) (qtype >> 8); r[a + 1] = (uint8_t) qtype;
+        r[a + 2] = (uint8_t) (qclass >> 8); r[a + 3] = (uint8_t) qclass;
+        r[a + 4] = 0; r[a + 5] = 0; r[a + 6] = 0; r[a + 7] = 60; // TTL 60s
+        // a already counted the 2-byte name pointer; total = fixed 10 + rdata.
+        if (qtype == 1) {
+            uint32_t be = htonl(FAKE_V4_BASE + idx);
+            r[a + 8] = 0; r[a + 9] = 4;
+            memcpy(r + a + 10, &be, 4);
+            n = a + 10 + 4;
+        } else {
+            r[a + 8] = 0; r[a + 9] = 16;
+            memset(r + a + 10, 0, 16);
+            r[a + 10] = 0xfc;
+            uint32_t be = htonl(idx);
+            memcpy(r + a + 10 + 12, &be, 4);
+            n = a + 10 + 16;
+        }
+        r[7] = 1;                          // ANCOUNT
+        LOGD("fake-DNS answered %s %s from table (query never left the phone)", host,
+             qtype == 1 ? "A" : "AAAA");
+    }
+    // Any other qtype: NOERROR, zero answers (empty-as-bogus; fail-closed by content).
+    return (int) n;
+}
+
+static void *dns_serve(void *unused) {
+    (void) unused;
+    uint8_t q[1024], r[1024];
+    while (true) {
+        struct sockaddr_storage from;
+        socklen_t fl = sizeof(from);
+        ssize_t n = recvfrom(g_dns_fd, q, sizeof(q), 0, (struct sockaddr *) &from, &fl);
+        if (n <= 0) continue;
+        int rl = dns_build_response(q, (int) n, r, sizeof(r));
+        if (rl > 0) orig_sendto(g_dns_fd, r, (size_t) rl, 0, (struct sockaddr *) &from, fl);
+    }
+    return nullptr;
+}
+
+static void dns_start(void) {
+    int fd = orig_socket(AF_INET6, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        LOGW("fake-DNS: socket() failed, UDP/53 stays on the v1 pass-through policy");
+        return;
+    }
+    int off = 0;
+    setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off)); // dual-stack: :: answers v4 too
+    struct sockaddr_in6 any;
+    memset(&any, 0, sizeof(any));
+    any.sin6_family = AF_INET6; // all-zero address = wildcard, port 0 = kernel-picked
+    socklen_t alen = sizeof(any);
+    if (bind(fd, (struct sockaddr *) &any, sizeof(any)) != 0 ||
+        getsockname(fd, (struct sockaddr *) &any, &alen) != 0) {
+        LOGW("fake-DNS: bind failed, UDP/53 stays on the v1 pass-through policy");
+        orig_close(fd);
+        return;
+    }
+    memset(&g_dns4, 0, sizeof(g_dns4));
+    g_dns4.sin_family = AF_INET;
+    g_dns4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    g_dns4.sin_port = any.sin6_port;
+    g_dns6 = any;
+    g_dns6.sin6_addr.s6_addr[15] = 1; // [::1]
+    g_dns_fd = fd;
+    pthread_t t;
+    pthread_create(&t, nullptr, dns_serve, nullptr);
+    pthread_setname_np(t, "FakeDns");
+    LOGI("fake-DNS responder up on 127.0.0.1:%d / [::1]:%d", ntohs(g_dns4.sin_port),
+         ntohs(g_dns4.sin_port));
+
+    // Self-test: probe the responder through the REAL kernel loopback path (same socket
+    // machinery an app's query will take), so delivery is proven per process instead of
+    // waiting for some app to happen to emit raw UDP/53. Costs one fake-table slot for a
+    // name in RFC-6761's .invalid TLD (no app can query it).
+    int probe = orig_socket(AF_INET, SOCK_DGRAM, 0);
+    if (probe >= 0) {
+        static const uint8_t selfq[] = {
+            0xCA, 0xFE, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            7, 'p', 'h', 'a', 'n', 't', 'o', 'm', 7, 'i', 'n', 'v', 'a', 'l', 'i', 'd',
+            0,   0,    1,    0,    1};
+        if (orig_sendto(probe, selfq, sizeof(selfq), 0, (const struct sockaddr *) &g_dns4,
+                        sizeof(g_dns4)) == (ssize_t) sizeof(selfq)) {
+            struct pollfd pfd;
+            pfd.fd = probe;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, 1000) > 0) {
+                uint8_t rp[128];
+                ssize_t n = recvfrom(probe, rp, sizeof(rp), 0, nullptr, nullptr);
+                // "phantom.invalid" question is 21 bytes -> rdata starts at 12+21+2+10=45
+                if (n >= 49 && rp[0] == 0xCA && rp[1] == 0xFE && (rp[2] & 0x80) &&
+                    rp[6] == 0 && rp[7] == 1 && rp[45] == 198 && rp[46] == 18)
+                    LOGI("fake-DNS self-test OK (loopback roundtrip, answer %u.%u.%u.%u)",
+                         rp[45], rp[46], rp[47], rp[48]);
+                else
+                    LOGW("fake-DNS self-test: malformed answer (%zd bytes)", n);
+            } else {
+                LOGW("fake-DNS self-test TIMEOUT — responder thread not answering?");
+            }
+        }
+        orig_close(probe);
+    }
+}
+
+// Responder address matching the app's destination family (v4-mapped -> plain v4, mirroring
+// the SOCKS unwrap rule; V6ONLY clients get ::1).
+static const struct sockaddr *dns_pick_addr(const struct sockaddr *dst, socklen_t *l) {
+    if (dst->sa_family == AF_INET) {
+        *l = sizeof(g_dns4);
+        return (const struct sockaddr *) &g_dns4;
+    }
+    const struct in6_addr *a6 = &((const struct sockaddr_in6 *) dst)->sin6_addr;
+    if (IN6_IS_ADDR_V4MAPPED(a6)) {
+        *l = sizeof(g_dns4);
+        return (const struct sockaddr *) &g_dns4;
+    }
+    *l = sizeof(g_dns6);
+    return (const struct sockaddr *) &g_dns6;
 }
 
 static struct addrinfo *make_ai(int family, int socktype, int protocol, uint32_t idx,
@@ -689,12 +907,21 @@ static int new_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     }
     if (is_loopback(addr)) return orig_connect(fd, addr, len); // never tunnel-to-ourselves
     if (fd_is_dgram(fd)) {
-        // v1 UDP policy: UDP/53 keeps working (native bionic resolver). Everything else
+        // v4 UDP policy: UDP/53 is answered locally by the fake-DNS responder (the query
+        // never leaves the phone; see the responder section). Everything else
         // (QUIC/443, QUIC/853, NTP, ...) gets ECONNREFUSED so clients fall back to TCP fast
         // instead of hanging on a socket that will never answer.
         // TODO(udp): carry UDP through the tunnel via SOCKS5 UDP Associate (UoT) instead.
         int port = addr_port(addr);
-        if (port == 53) return orig_connect(fd, addr, len);
+        if (port == 53) {
+            pthread_once(&g_dns_once, dns_start);
+            if (g_dns_fd >= 0) {
+                socklen_t rl;
+                const struct sockaddr *ra = dns_pick_addr(addr, &rl);
+                return orig_connect(fd, ra, rl);
+            }
+            return orig_connect(fd, addr, len); // responder dead: v1 pass-through
+        }
         LOGD("UDP connect to port %d refused (v1 TCP-only bridge)", port);
         errno = ECONNREFUSED;
         return -1;
@@ -705,10 +932,20 @@ static int new_connect(int fd, const struct sockaddr *addr, socklen_t len) {
 static ssize_t new_sendto(int fd, const void *buf, size_t len, int flags,
                           const struct sockaddr *dst, socklen_t dst_len) {
     if (g_bridge_enabled && dst && fd_is_dgram(fd) &&
-        (dst->sa_family == AF_INET || dst->sa_family == AF_INET6) && !is_loopback(dst) &&
-        addr_port(dst) != 53) {
-        errno = ECONNREFUSED;
-        return -1;
+        (dst->sa_family == AF_INET || dst->sa_family == AF_INET6) && !is_loopback(dst)) {
+        if (addr_port(dst) == 53) {
+            // Unconnected raw resolvers (Cronet class): same local answer path as the
+            // connect() rewrite — the query never leaves the phone.
+            pthread_once(&g_dns_once, dns_start);
+            if (g_dns_fd >= 0) {
+                socklen_t rl;
+                const struct sockaddr *ra = dns_pick_addr(dst, &rl);
+                return orig_sendto(fd, buf, len, flags, ra, rl);
+            }
+        } else {
+            errno = ECONNREFUSED;
+            return -1;
+        }
     }
     return orig_sendto(fd, buf, len, flags, dst, dst_len);
 }
@@ -716,6 +953,29 @@ static ssize_t new_sendto(int fd, const void *buf, size_t len, int flags,
 static ssize_t new_send(int fd, const void *buf, size_t len, int flags) {
     // Connected UDP was already refused at connect(); nothing extra to do here.
     return orig_send(fd, buf, len, flags);
+}
+
+// sendmsg was the documented v1 UDP bypass (Cronet variants send DNS via sendmsg).
+// Same policy as new_sendto: UDP/53 -> fake-DNS responder, other UDP -> ECONNREFUSED.
+static ssize_t new_sendmsg(int fd, const struct msghdr *msg, int flags) {
+    if (g_bridge_enabled && msg && msg->msg_name && fd_is_dgram(fd)) {
+        const struct sockaddr *dst = (const struct sockaddr *) msg->msg_name;
+        if ((dst->sa_family == AF_INET || dst->sa_family == AF_INET6) && !is_loopback(dst)) {
+            if (addr_port(dst) != 53) {
+                errno = ECONNREFUSED;
+                return -1;
+            }
+            pthread_once(&g_dns_once, dns_start);
+            if (g_dns_fd >= 0) {
+                struct msghdr m = *msg; // shallow copy: only msg_name/namelen change
+                socklen_t rl;
+                m.msg_name = (void *) dns_pick_addr(dst, &rl);
+                m.msg_namelen = rl;
+                return orig_sendmsg(fd, &m, flags);
+            }
+        }
+    }
+    return orig_sendmsg(fd, msg, flags);
 }
 
 static int new_socket(int domain, int type, int protocol) {
@@ -759,6 +1019,7 @@ void NetBridge::init(const char *statePath) {
     hook_libc(handle, "close", (void *) new_close, (void **) &orig_close);
     hook_libc(handle, "sendto", (void *) new_sendto, (void **) &orig_sendto);
     hook_libc(handle, "send", (void *) new_send, (void **) &orig_send);
+    hook_libc(handle, "sendmsg", (void *) new_sendmsg, (void **) &orig_sendmsg);
     // Not in the mandatory set: without them the bridge still works in v1 IP-CONNECT mode,
     // just without DNS privacy for the in-process / Java resolvers.
     hook_libc(handle, "getaddrinfo", (void *) new_getaddrinfo, (void **) &orig_getaddrinfo);
@@ -772,4 +1033,7 @@ void NetBridge::init(const char *statePath) {
     }
     g_bridge_enabled = true;
     LOGI("net bridge enabled (state file: %s)", g_state_path);
+    // Start the fake-DNS responder eagerly (not on first UDP/53): it self-tests its
+    // loopback delivery path at startup, which makes the per-process proof deterministic.
+    pthread_once(&g_dns_once, dns_start);
 }

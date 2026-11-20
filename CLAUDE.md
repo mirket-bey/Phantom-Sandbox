@@ -450,10 +450,11 @@ from the user:
   current window), ~~TOR outbound~~ (done — see "Tor daemon" above), fallback proxy list
   (opt-in + warning, never default, per the standing rule), TunnelConfig
   write-side + settings UI, then the native hook that moves virtual-app
-  traffic into the profile's port (the `connect()` bridge is **v1 DONE** and
-  `getaddrinfo()` fake-IP DNS-through-tunnel **v2 DONE** — see "Per-profile net
-  bridge" below; the netd/Java class is DONE — v3 `android_getaddrinfofornet` hook;
-  remaining DNS classes: Cronet raw UDP/53 (+ reverse getnameinfo, low priority).
+  traffic into the profile's port (**v1 DONE** `connect()` bridge, **v2 DONE**
+  `getaddrinfo()` fake-IP DNS-through-tunnel, **v3 DONE** netd/Java class via
+  `android_getaddrinfofornet`, **v4 DONE** raw-UDP/53 fake-DNS responder — see
+  "Per-profile net bridge" below; remaining DNS surface is only reverse
+  `getnameinfo` (low priority) and DNS-over-TCP-by-design).
     It builds **two** AARs: `libbox.aar` (androidapi 24) and `libbox-legacy.aar`
     (androidapi 21, no naive outbound) — project minSdk is 21, so both may be
     needed. NDK 29.0.13846066 works (script prefers 28.0.13004108 but falls
@@ -474,11 +475,12 @@ from the user:
 - This is the piece that actually moves a **virtual app's** traffic into its
   profile's sing-box port — before it, the tunnel existed but nothing used it.
 - **Native side** (`cpp/Hook/NetBridge.{h,cpp}`, compiled into libblackbox.so):
-  Dobby+xdl hooks on libc `connect`/`socket`/`close`/`send`/`sendto`, installed
-  ONLY in virtual-app processes (never host/`:black`/`:phantom_tor`). TCP gets
-  an inline SOCKS5 CONNECT to the profile port; loopback/non-INET
-  bypasses (also what makes our own proxy connect recursion-safe); UDP/53 and
-  loopback pass through; other UDP gets ECONNREFUSED on purpose (QUIC → TCP
+  Dobby+xdl hooks on libc `connect`/`socket`/`close`/`send`/`sendto` (+`sendmsg`
+  since v4), installed ONLY in virtual-app processes (never host/`:black`/`:phantom_tor`).
+  TCP gets an inline SOCKS5 CONNECT to the profile port; loopback/non-INET
+  bypasses (also what makes our own proxy connect recursion-safe); UDP/53 is answered
+  by the in-process fake-DNS responder (v4, see below — was pass-through in v1);
+  loopback passes through; other UDP gets ECONNREFUSED on purpose (QUIC → TCP
   fallback). Every internal socket op uses the saved `orig_*` pointers.
   The proxy sockaddr's family is chosen from the app socket's real family
   (`getsockname`) — not from the address the app passed — and `::ffff:a.b.c.d`
@@ -584,17 +586,42 @@ from the user:
   `via android_getaddrinfofornet` → fake-IP → `redirected ... (domain, resolved at exit)` —
   netd never saw the query; IG login screen renders fine over the Java fake-IP path
   (regression passed). Firefox's `:service` telemetry process caught on the same hook.
-  Remaining DNS classes (NetBridge.cpp header): Cronet raw UDP/53 → PLANNED DoH answer
-  engine (user-confirmed plan, 2026-11-19/20): intercepted queries resolved via HTTPS over
-  the profile's own SOCKS funnel (loopback, never captured by the guard) so answers come
-  back exit-geo clean and the ISP sees no query names; answered at packet level (or
-  fake-IP). Its CONNECTIONS already ride the tunnel (ATYP=1). `getnameinfo` (reverse/PTR,
+  Remaining DNS classes (NetBridge.cpp header): `getnameinfo` (reverse/PTR,
   `InetAddress.getHostName()`) still goes to netd — leaks the IP, not a wanted name, low
-  priority. Numeric hosts, `localhost`/`.local` and AI_PASSIVE/AI_NUMERICHOST always go to
-  the original resolver (both hooks share the bypass).
-- **v1 known gaps (deliberate, also in code comments):** DNS for Cronet raw-UDP/53 +
-  reverse `getnameinfo` (in-process AND Java forward resolvers are fixed — v2/v3 notes
-  above; these two remain);
+  priority. DNS-over-TCP/53 rides the tunnel to the REAL server (ATYP=1, query visible to
+  that server FROM THE EXIT — safe vs the ISP). Numeric hosts, `localhost`/`.local` and
+  AI_PASSIVE/AI_NUMERICHOST always go to the original resolver (both hooks share the bypass).
+- **Raw-UDP/53 class CLOSED (v4, 2026-11-20): WIRED AND TESTED on device.** Cronet-style
+  resolvers (Chromium's async resolver & similar SDKs) never call ANY resolver symbol —
+  they craft DNS packets and sendto()/sendmsg() them to public servers, so no Bionic hook
+  sees them (this was the class that leaked cleartext queries when the guard was down and
+  silently died when it was up). Fix = **fake-DNS responder** (the "fake-IP at packet level"
+  option of the DoH plan — a full DoH-over-SOCKS answer engine became unnecessary: fake-IPs
+  already resolve at the tunnel exit via ATYP=3, same exit-geo answer, zero extra TLS/Java
+  machinery): dgram port-53 connect()/sendto()/sendmsg() destinations are REWRITTEN to an
+  in-process dual-stack (:: socket, V6ONLY=0, answers 127.0.0.1 AND ::1 clients,
+  kernel-picked port) UDP responder that parses the QNAME and answers A/AAAA from the SAME
+  fake-IP table (TTL 60). Query never leaves the phone; kernel-mediated loopback delivery
+  so recv/epoll work un-hooked. Fail-closed: qd≠1/compressed/localhost/.local/malformed →
+  SERVFAIL, other qtypes → empty NOERROR, never forward. Accepted risk (documented in
+  code): an UNconnected sendto+recvfrom client sees reply source 127.0.0.1:<port> instead
+  of <server>:53 — Chromium (the target class) CONNECTs and doesn't check source.
+  `sendmsg` was additionally hooked with the full UDP policy (it was the v1 UDP bypass).
+  Responder starts eagerly at bridge init (not lazily) so the per-process self-test is
+  deterministic; self-test = kernel-loopback roundtrip probe for `phantom.invalid`
+  (RFC-6761 TLD, costs 1 fake-table slot, can never be queried by an app):
+  `fake-DNS self-test OK (loopback roundtrip, answer 198.18.x.x)` — verified per IG
+  process on device 2026-11-21 00:30 (main + :fbns), login screen regression passed,
+  all 8 hooks install (`hooked sendmsg` visible).
+  **Host unit test: `tests/native/test_fakedns.cpp`** (g++ -I stubs -I ../../Bcore/src/main/cpp
+  ... -lpthread; compiles the REAL NetBridge.cpp against host libc with log/dobby/xdl stubs;
+  28 checks). IT CAUGHT A REAL SHIP-BLOCKER pre-device: the 2-byte answer NAME pointer was
+  left out of the length arithmetic → every response's last 2 RDATA bytes truncated. Also
+  handcrafted-inline-DNS-bytes trap: "invalid" is 7 letters — a length-byte typo (8) desyncs
+  the parser and yields header-only SERVFAIL (the first device self-test caught exactly
+  this symptom: "malformed answer (12 bytes)").
+- **v1 known gaps (deliberate, also in code comments):** reverse `getnameinfo` (all
+  forward-DNS classes are fixed — v2 in-process, v3 Java, v4 raw-UDP/53 notes above);
   non-DNS UDP dropped → `TODO(udp)` SOCKS5 UDP-Associate (UoT) — we do NOT want
   UDP dropped forever; PURE-IPv6 destinations handed over as ATYP=4 and most
   Tor exits have no IPv6 → those connections fail (v4-mapped `::ffff:x` is

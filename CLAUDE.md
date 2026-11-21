@@ -232,7 +232,13 @@ was explicitly refused earlier — don't reopen it.
   app (long-press → Stop in the BlackBox app list) and reopening it, not just
   backgrounding, since process-start hooks only fire on a real process start.
   Useful inspection command:
-  `adb shell run-as top.niunaijun.blackbox cat ./blackbox/data/user/<N>/spoof.json`.
+  `adb shell run-as com.mirketbey.phantomsandbox cat ./blackbox/data/user/<N>/spoof.json`.
+  (Careful: the INSTALLED package is the applicationId
+  `com.mirketbey.phantomsandbox`, NOT the Java/manifest package
+  `top.niunaijun.blackbox` — run-as/`am force-stop`/pm commands against the
+  old name are SILENT NO-OPS (bit a test session 2026-11-21: app "didn't
+  update", phantom black-screen confusion). Component launches still use the
+  manifest class names: `am start -n com.mirketbey.phantomsandbox/top.niunaijun.blackboxa.view.main.WelcomeActivity`.)
 - **Gradle native-build cache trap (bit us 2026-11-18):** after editing C++
   under `Bcore/src/main/cpp`, a plain `assembleDebug` can package a STALE
   `libblackbox.so` — the `copyDebugJniLibs*`/merge tasks get restored from the
@@ -412,7 +418,7 @@ from the user:
   the HOST package, so `am force-stop <virtual-pkg>` is a silent no-op otherwise
   (verified 2026-11-19/20 with Firefox: command "succeeded", all 5 virtual
   processes untouched). Reliable kill: BlackBox UI long-press → Stop, or
-  `am force-stop top.niunaijun.blackbox` (kills everything incl. :black — heavy).
+  `am force-stop com.mirketbey.phantomsandbox` (kills everything incl. :black — heavy).
 - Test-harness gotchas hit this session: `run-as pkg sh -c '...'` with
   nested quoting misbehaves on this MIUI (files appear to exist then vanish
   between commands) — use `adb exec-out run-as pkg <tool> <args>` per command
@@ -708,6 +714,20 @@ from the user:
   the engine (`blackbox/storage/emulated/<userId>/` under the host's external
   files dir) and verified on-device (`.../Android/data/org.mozilla.firefox`
   etc.). Symlinks are NOT an option on non-rooted Android (FUSE rejects them).
+
+### Virtual-app launch splash: white flash FIXED (2026-11-21, device-verified)
+- The "Firefox opens all white" complaint was NOT Firefox: BlackBox's own
+  `LauncherActivity` (custom icon+name splash shown while the virtual app
+  cold-starts — Gecko-over-Tor takes 30-40s, so it is on screen the whole
+  time) was `Theme.AppCompat.Light` + hardcoded white/black in
+  `activity_launcher.xml`. Fix: `LauncherTheme` → DayNight, layout colors →
+  theme attrs, and `LauncherActivity` now extends **AppCompatActivity** so
+  DayNight follows our `ThemePrefs` night-mode choice (not just the system
+  toggle). Verified sequence on device: dark splash → brief black window
+  handoff (stub window is `fmt=TRANSLUCENT` pre-Gecko-paint — black is fine)
+  → Firefox dark home. Note the splash shows the VIRTUAL app's real
+  icon/label (BActivityManager PackageInfo), so icon/label were always right;
+  only the backdrop was wrong.
 
 ### Tunnel settings UI + Material 3 migration — VERIFIED on device (2026-11-21)
 - **User's standing UI decision:** the app UI moves to Material 3 (Material

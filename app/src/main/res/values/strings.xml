@@ -81,4 +81,7 @@
     <string name="tunnel_save">Save</string>
     <string name="tunnel_saved">Saved. Applies the next time the profile\'s apps start.</string>
     <string name="tunnel_save_failed">Could not save the tunnel settings</string>
+
+    <string name="empty">Empty</string>
+    <string name="add_app">Add app</string>
 </resources>

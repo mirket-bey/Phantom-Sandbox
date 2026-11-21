@@ -30,7 +30,21 @@ Android 12+ / graphite fallback below, and `App.onCreate` calls
 `DynamicColors.applyToActivitiesIfAvailable` so the XML screens get the same
 wallpaper palette. Hard gotcha learned: activity-compose bumps androidx.activity
 to 1.10, whose `onNewIntent(Intent)` is NON-nullable — WelcomeActivity was
-patched accordingly. First Compose screen: `TunnelActivity`.
+patched accordingly. First Compose screen: `TunnelActivity`; then the HOME
+SCREEN was Composed too (`MainActivity` rewrite 2026-11-21): `HorizontalPager`
+of per-profile `LazyVerticalGrid`s (tap=launch, long-press=M3
+`ModalBottomSheet` stop/clear/shortcut/remove with `AlertDialog` confirms,
+animated page dots, remark via `AlertDialog`, overflow menu identical), data
+straight through `AppsRepository` (the old AppsViewModel was a thin wrapper —
+deleted along with AppsFragment/AppsAdapter/AppsTouchCallBack/ViewPagerAdapter).
+`TopAppBar` uses primary-container colors to match the XML toolbars/status bar.
+**Known dropped behavior: drag-to-reorder of grid icons** (TODO: stable
+foundation reorderable API; saved order in prefs still respected). Still XML:
+ListActivity (add apps), FakeManagerActivity (+map), SettingActivity, GMS
+manager, and the afollestad MaterialDialogs (storage-permission gate on main).
+Device status of this step: build+install+visual verified (grid/dots/FAB/
+dynamic colors); long-press sheet, tap-launch and page swipe NOT yet re-tested
+on the phone (session ended with device unplugged).
 
 **Hard product boundary, never relax this:** region/country selection is a
 privacy/testing feature (per-profile SIM, time zone, language, fake location).

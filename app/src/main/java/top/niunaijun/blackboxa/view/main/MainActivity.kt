@@ -2,51 +2,151 @@ package top.niunaijun.blackboxa.view.main
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.view.Menu
-import android.view.MenuItem
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import androidx.viewpager2.widget.ViewPager2
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.Observer
 import com.afollestad.materialdialogs.MaterialDialog
-import com.afollestad.materialdialogs.input.input
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.R
-import top.niunaijun.blackboxa.app.App
 import top.niunaijun.blackboxa.app.AppManager
-import top.niunaijun.blackboxa.databinding.ActivityMainBinding
-import top.niunaijun.blackboxa.util.Resolution
-import top.niunaijun.blackboxa.util.inflate
-import top.niunaijun.blackboxa.view.apps.AppsFragment
-import top.niunaijun.blackboxa.view.base.LoadingActivity
+import top.niunaijun.blackboxa.bean.AppInfo
+import top.niunaijun.blackboxa.data.AppsRepository
+import top.niunaijun.blackboxa.ui.theme.PhantomTheme
+import top.niunaijun.blackboxa.util.ShortcutUtil
+import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
 import top.niunaijun.blackboxa.view.list.ListActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
 import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
 
-class MainActivity : LoadingActivity() {
-
-    private val viewBinding: ActivityMainBinding by inflate()
-
-    private lateinit var mViewPagerAdapter: ViewPagerAdapter
-
-    private val fragmentList = mutableListOf<AppsFragment>()
-
-    private var currentUser = 0
+/**
+ * Home screen — profile pager (one page per virtual user + one spare page for
+ * the next one) of sandboxed-app grids. Compose rewrite of the old
+ * MainActivity + AppsFragment: tap = launch, long-press = bottom-sheet
+ * actions (stop / clear / shortcut / remove), "+" = add apps, toolbar
+ * subtitle = rename the profile, overflow = the same menu as before.
+ *
+ * Data goes straight through [AppsRepository] (the old AppsViewModel was a
+ * thin wrapper over it). Known behavior dropped in the rewrite: drag-to-
+ * reorder of grid icons (TODO: re-add with the stable foundation reorderable
+ * API; the saved order in prefs is still respected when present).
+ */
+class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
-        private const val STORAGE_PERMISSION_REQUEST_CODE = 1001
-        private const val VPN_PERMISSION_REQUEST_CODE = 1002
 
         fun start(context: Context) {
-            val intent = Intent(context, MainActivity::class.java)
-            context.startActivity(intent)
+            context.startActivity(Intent(context, MainActivity::class.java))
         }
     }
+
+    /** Set when ListActivity returns an APK; consumed (and cleared) by the Compose side. */
+    private val pendingInstall = MutableLiveData<PendingInstall?>(null)
+
+    data class PendingInstall(val userId: Int, val source: String)
+
+    private val apkPathResult =
+            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                try {
+                    if (result.resultCode == RESULT_OK) {
+                        result.data?.let { data ->
+                            val userId = data.getIntExtra("userID", 0)
+                            val source = data.getStringExtra("source")
+                            if (source != null) {
+                                pendingInstall.value = PendingInstall(userId, source)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling APK path result: ${e.message}")
+                }
+            }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
@@ -58,16 +158,9 @@ class MainActivity : LoadingActivity() {
                 Log.e(TAG, "Error in onBeforeMainActivityOnCreate: ${e.message}")
             }
 
-            setContentView(viewBinding.root)
-            initToolbar(viewBinding.toolbarLayout.toolbar, R.string.app_name)
-            initViewPager()
-            initFab()
-            initToolbarSubTitle()
+            setContent { PhantomTheme { MainRoute(activity = this, pendingInstall) } }
 
-            
             checkStoragePermission()
-
-            
             checkVpnPermission()
 
             try {
@@ -77,73 +170,71 @@ class MainActivity : LoadingActivity() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Critical error in onCreate: ${e.message}")
-            
             showErrorDialog("Failed to initialize app: ${e.message}")
         }
     }
 
+    fun openAddAppsPage(userId: Int) {
+        try {
+            val intent = Intent(this, ListActivity::class.java)
+            intent.putExtra("userID", userId)
+            apkPathResult.launch(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error launching ListActivity: ${e.message}")
+        }
+    }
+
+    // --- permission flows (ported unchanged from the XML version) ------------
+
+    private val storagePermissionResult =
+            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                                    !android.os.Environment.isExternalStorageManager()
+                    ) {
+                        Log.w(TAG, "Storage permission still not granted")
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling storage permission result: ${e.message}")
+                }
+            }
+
+    private val vpnPermissionResult =
+            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                if (result.resultCode != RESULT_OK) {
+                    Log.w(TAG, "VPN permission denied by user")
+                }
+            }
+
     private fun checkStoragePermission() {
         try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 if (!android.os.Environment.isExternalStorageManager()) {
                     Log.w(TAG, "MANAGE_EXTERNAL_STORAGE permission not granted")
                     showStoragePermissionDialog()
                 }
             } else {
-                
-                if (androidx.core.content.ContextCompat.checkSelfPermission(
-                                this,
-                                android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED ||
-                                androidx.core.content.ContextCompat.checkSelfPermission(
+                if (ContextCompat.checkSelfPermission(
+                                        this,
+                                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                ) != PackageManager.PERMISSION_GRANTED ||
+                        ContextCompat.checkSelfPermission(
                                         this,
                                         android.Manifest.permission.READ_EXTERNAL_STORAGE
-                                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                ) != PackageManager.PERMISSION_GRANTED
                 ) {
-                    Log.w(
-                            TAG,
-                            "Storage permissions not granted on Android ${android.os.Build.VERSION.SDK_INT}"
+                    ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(
+                                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                            ),
+                            1001,
                     )
-                    requestLegacyStoragePermission()
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error checking storage permission: ${e.message}")
-        }
-    }
-
-    private fun requestLegacyStoragePermission() {
-        try {
-            androidx.core.app.ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(
-                            android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                            android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    ),
-                    STORAGE_PERMISSION_REQUEST_CODE
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error requesting storage permission: ${e.message}")
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-            requestCode: Int,
-            permissions: Array<out String>,
-            grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == STORAGE_PERMISSION_REQUEST_CODE) {
-            if (grantResults.isNotEmpty() &&
-                            grantResults.all {
-                                it == android.content.pm.PackageManager.PERMISSION_GRANTED
-                            }
-            ) {
-                Log.d(TAG, "Storage permissions granted")
-            } else {
-                Log.w(TAG, "Storage permissions denied")
-            }
         }
     }
 
@@ -156,7 +247,9 @@ class MainActivity : LoadingActivity() {
                                 "This app needs 'All Files Access' permission to properly run sandboxed apps. Without this permission, some apps may not work correctly.\n\nPlease grant permission in the next screen."
                 )
                 positiveButton(text = "Grant Permission") { openAllFilesAccessSettings() }
-                negativeButton(text = "Later") { Log.w(TAG, "User postponed storage permission") }
+                negativeButton(text = "Later") {
+                    Log.w(TAG, "User postponed storage permission")
+                }
                 cancelable(false)
             }
         } catch (e: Exception) {
@@ -166,7 +259,7 @@ class MainActivity : LoadingActivity() {
 
     private fun openAllFilesAccessSettings() {
         try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val intent =
                         Intent(
                                 android.provider.Settings
@@ -177,62 +270,23 @@ class MainActivity : LoadingActivity() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error opening storage settings: ${e.message}")
-            
             try {
-                val intent =
+                storagePermissionResult.launch(
                         Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                storagePermissionResult.launch(intent)
+                )
             } catch (e2: Exception) {
                 Log.e(TAG, "Error opening fallback storage settings: ${e2.message}")
             }
         }
     }
 
-    private val storagePermissionResult =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-                try {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                        if (android.os.Environment.isExternalStorageManager()) {
-                            Log.d(TAG, "Storage permission granted!")
-                        } else {
-                            Log.w(TAG, "Storage permission still not granted")
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error handling storage permission result: ${e.message}")
-                }
-            }
-
-    
     private fun checkVpnPermission() {
         try {
-            val vpnIntent = VpnService.prepare(this)
-            if (vpnIntent != null) {
-                
-                Log.d(TAG, "VPN permission not granted, requesting...")
-                vpnPermissionResult.launch(vpnIntent)
-            } else {
-                
-                Log.d(TAG, "VPN permission already granted")
-            }
+            VpnService.prepare(this)?.let { vpnPermissionResult.launch(it) }
         } catch (e: Exception) {
             Log.e(TAG, "Error checking VPN permission: ${e.message}")
         }
     }
-
-    private val vpnPermissionResult =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                try {
-                    if (result.resultCode == RESULT_OK) {
-                        Log.d(TAG, "VPN permission granted!")
-                        
-                    } else {
-                        Log.w(TAG, "VPN permission denied by user")
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error handling VPN permission result: ${e.message}")
-                }
-            }
 
     private fun showErrorDialog(message: String) {
         try {
@@ -242,193 +296,536 @@ class MainActivity : LoadingActivity() {
                 positiveButton(text = "OK") { finish() }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error showing error dialog: ${e.message}")
             finish()
         }
     }
+}
 
-    private fun initToolbarSubTitle() {
+// ---------------------------------------------------------------------------
+// Compose side
+// ---------------------------------------------------------------------------
+
+private fun loadUserIds(): List<Int> =
         try {
-            updateUserRemark(0)
-            
-            viewBinding.toolbarLayout.toolbar.getChildAt(1)?.setOnClickListener {
-                try {
-                    MaterialDialog(this).show {
-                        title(res = R.string.userRemark)
-                        input(
-                                hintRes = R.string.userRemark,
-                                prefill = viewBinding.toolbarLayout.toolbar.subtitle
-                        ) { _, input ->
-                            try {
-                                AppManager.mRemarkSharedPreferences.edit {
-                                    putString("Remark$currentUser", input.toString())
-                                    viewBinding.toolbarLayout.toolbar.subtitle = input
+            BlackBoxCore.get().users.map { it.id }
+        } catch (e: Exception) {
+            listOf(0)
+        }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainRoute(
+        activity: MainActivity,
+        pendingInstall: MutableLiveData<MainActivity.PendingInstall?>,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var userIds by remember { mutableStateOf(loadUserIds()) }
+    val pageCount = userIds.size + 1 // the spare page hosts the next (not yet created) profile
+    val pagerState = rememberPagerState { pageCount }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var loadingCount by remember { mutableIntStateOf(0) }
+    var overflowOpen by remember { mutableStateOf(false) }
+    var remarkDialog by remember { mutableStateOf(false) }
+
+    val currentUserId =
+            if (pagerState.currentPage < userIds.size) userIds[pagerState.currentPage]
+            else userIds.size
+    var remark by remember(currentUserId) {
+        mutableStateOf(
+                AppManager.mRemarkSharedPreferences.getString("Remark$currentUserId", null)
+                        ?: "User $currentUserId"
+        )
+    }
+
+    fun refreshAll() {
+        userIds = loadUserIds()
+        refreshTick++
+    }
+
+    // Installs chosen in ListActivity arrive through the activity's LiveData.
+    val installResult = remember { MutableLiveData<String>() }
+    ObserveLiveData(activity, installResult) { msg ->
+        if (!msg.isNullOrEmpty()) {
+            installResult.value = ""
+            loadingCount--
+            context.toast(msg)
+            refreshAll()
+        }
+    }
+    ObserveLiveData(activity, pendingInstall) { pending ->
+        if (pending != null) {
+            pendingInstall.value = null
+            loadingCount++
+            scope.launch(Dispatchers.IO) {
+                AppsRepository().installApk(pending.source, pending.userId, installResult)
+            }
+        }
+    }
+
+    Scaffold(
+            topBar = {
+                TopAppBar(
+                        // Keep the brand look of the XML toolbars (colored bar,
+                        // light content) so this screen matches the status bar
+                        // and the screens that are still XML.
+                        colors =
+                                TopAppBarDefaults.topAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                        title = {
+                            Column(modifier = Modifier.clickable { remarkDialog = true }) {
+                                Text(
+                                        stringResource(R.string.app_name),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                        remark,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color =
+                                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        actions = {
+                            Box {
+                                IconButton(onClick = { overflowOpen = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = null)
                                 }
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Error saving user remark: ${e.message}")
+                                DropdownMenu(
+                                        expanded = overflowOpen,
+                                        onDismissRequest = { overflowOpen = false },
+                                ) {
+                                    DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.setting)) },
+                                            onClick = {
+                                                overflowOpen = false
+                                                SettingActivity.start(context)
+                                            },
+                                    )
+                                    DropdownMenuItem(
+                                            text = {
+                                                Text(stringResource(R.string.fake_location))
+                                            },
+                                            onClick = {
+                                                overflowOpen = false
+                                                val intent =
+                                                        Intent(
+                                                                context,
+                                                                FakeManagerActivity::class.java,
+                                                        )
+                                                intent.putExtra("userID", currentUserId)
+                                                context.startActivity(intent)
+                                            },
+                                    )
+                                    DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.tunnel_mode)) },
+                                            onClick = {
+                                                overflowOpen = false
+                                                TunnelActivity.start(context, currentUserId)
+                                            },
+                                    )
+                                    DropdownMenuItem(
+                                            text = {
+                                                Text(stringResource(R.string.open_source_path))
+                                            },
+                                            onClick = {
+                                                overflowOpen = false
+                                                context.startActivity(
+                                                        Intent(
+                                                                Intent.ACTION_VIEW,
+                                                                Uri.parse(
+                                                                        "https://github.com/mirket-bey/Phantom-Sandbox"
+                                                                )
+                                                        )
+                                                )
+                                            },
+                                    )
+                                }
                             }
-                        }
-                        positiveButton(res = R.string.done)
-                        negativeButton(res = R.string.cancel)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error showing remark dialog: ${e.message}")
+                        },
+                )
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                        onClick = { activity.openAddAppsPage(currentUserId) },
+                        shape = RoundedCornerShape(18.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_app))
+                }
+            },
+    ) { insets ->
+        Column(modifier = Modifier.fillMaxSize().padding(insets)) {
+            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                val userId = if (page < userIds.size) userIds[page] else userIds.size
+                AppsPage(
+                        activity = activity,
+                        userId = userId,
+                        active = page == pagerState.currentPage,
+                        refreshTick = refreshTick,
+                        onLoadingStart = { loadingCount++ },
+                        onLoadingEnd = { loadingCount-- },
+                        onDataChanged = { refreshAll() },
+                )
+            }
+            Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(pageCount) { index ->
+                    val selected = index == pagerState.currentPage
+                    val dotWidth by animateDpAsState(if (selected) 22.dp else 8.dp, label = "dot")
+                    Box(
+                            modifier =
+                                    Modifier.padding(horizontal = 3.dp)
+                                            .width(dotWidth)
+                                            .height(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                    if (selected) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.outlineVariant
+                                            )
+                    )
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in initToolbarSubTitle: ${e.message}")
         }
     }
 
-    private fun initViewPager() {
-        try {
-            val userList = BlackBoxCore.get().users
-            userList.forEach { fragmentList.add(AppsFragment.newInstance(it.id)) }
+    if (loadingCount > 0) {
+        Box(
+                modifier =
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)),
+                contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator()
+        }
+    }
 
-            currentUser = userList.firstOrNull()?.id ?: 0
-            fragmentList.add(AppsFragment.newInstance(userList.size))
-
-            mViewPagerAdapter = ViewPagerAdapter(this)
-            mViewPagerAdapter.replaceData(fragmentList)
-            viewBinding.viewPager.adapter = mViewPagerAdapter
-            viewBinding.dotsIndicator.setViewPager2(viewBinding.viewPager)
-            viewBinding.viewPager.registerOnPageChangeCallback(
-                    object : ViewPager2.OnPageChangeCallback() {
-                        override fun onPageSelected(position: Int) {
-                            try {
-                                super.onPageSelected(position)
-                                currentUser = fragmentList[position].userID
-                                updateUserRemark(currentUser)
-                                showFloatButton(true)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Error in onPageSelected: ${e.message}")
+    if (remarkDialog) {
+        var text by remember(remark) { mutableStateOf(remark) }
+        AlertDialog(
+                onDismissRequest = { remarkDialog = false },
+                title = { Text(stringResource(R.string.userRemark)) },
+                text = {
+                    OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                            onClick = {
+                                AppManager.mRemarkSharedPreferences.edit {
+                                        putString("Remark$currentUserId", text)
+                                }
+                                remark = text
+                                remarkDialog = false
                             }
-                        }
+                    ) {
+                        Text(stringResource(R.string.done))
                     }
+                },
+                dismissButton = {
+                    TextButton(onClick = { remarkDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+        )
+    }
+}
+
+/** One profile page: grid of sandboxed apps + per-app bottom sheet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppsPage(
+        activity: MainActivity,
+        userId: Int,
+        active: Boolean,
+        refreshTick: Int,
+        onLoadingStart: () -> Unit,
+        onLoadingEnd: () -> Unit,
+        onDataChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { AppsRepository() }
+
+    // null = never loaded yet (spinner); empty list = the empty-state page.
+    var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
+    var menuApp by remember { mutableStateOf<AppInfo?>(null) }
+    var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
+
+    val appsLive = remember { MutableLiveData<List<AppInfo>>() }
+    ObserveLiveData(activity, appsLive) { list -> apps = list ?: emptyList() }
+
+    val resultLive = remember { MutableLiveData<String>() }
+    val launchLive = remember { MutableLiveData<Boolean>() }
+    ObserveLiveData(activity, resultLive) { msg ->
+        if (!msg.isNullOrEmpty()) {
+            resultLive.value = ""
+            onLoadingEnd()
+            context.toast(msg)
+            scope.launch(Dispatchers.IO) { repo.getVmInstallList(userId, appsLive) }
+            onDataChanged()
+        }
+    }
+    ObserveLiveData(activity, launchLive) { ok ->
+        if (ok != null) {
+            launchLive.value = null
+            onLoadingEnd()
+            if (!ok) toast(R.string.start_fail)
+        }
+    }
+
+    fun load() {
+        scope.launch(Dispatchers.IO) { repo.getVmInstallList(userId, appsLive) }
+    }
+
+    // Reload when the page is entered/refreshed, on activity resume (the old
+    // fragment did this per onStart), and when the sandbox core reports its
+    // services became available (cold-start race).
+    LaunchedEffect(userId, refreshTick, active) { if (active) load() }
+    DisposableEffect(userId) {
+        val resumeObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) load()
+        }
+        activity.lifecycle.addObserver(resumeObserver)
+        try {
+            BlackBoxCore.get().addServiceAvailableCallback { load() }
+        } catch (e: Exception) {
+            Log.e("AppsPage", "addServiceAvailableCallback failed: ${e.message}")
+        }
+        onDispose { activity.lifecycle.removeObserver(resumeObserver) }
+    }
+
+    val list = apps
+    when {
+        list == null ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+        list.isEmpty() ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                            stringResource(R.string.empty),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+        else ->
+                LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
+                ) {
+                    items(list, key = { it.packageName }) { app ->
+                        AppCell(
+                                app = app,
+                                onClick = {
+                                    onLoadingStart()
+                                    scope.launch(Dispatchers.IO) {
+                                        repo.launchApk(app.packageName, userId, launchLive)
+                                    }
+                                },
+                                onLongClick = { menuApp = app },
+                        )
+                    }
+                }
+    }
+
+    if (menuApp != null) {
+        val app = menuApp!!
+        ModalBottomSheet(
+                onDismissRequest = { menuApp = null },
+                sheetState = rememberModalBottomSheetState(),
+        ) {
+            SheetAction(R.string.app_stop) {
+                menuApp = null
+                confirm = ConfirmAction.Stop(app)
+            }
+            SheetAction(R.string.app_clear) {
+                menuApp = null
+                confirm = ConfirmAction.Clear(app)
+            }
+            SheetAction(R.string.app_shortcut) {
+                menuApp = null
+                try {
+                    ShortcutUtil.createShortcut(context, userId, app)
+                } catch (e: Exception) {
+                    Log.e("AppsPage", "createShortcut: ${e.message}")
+                }
+            }
+            SheetAction(R.string.app_remove) {
+                menuApp = null
+                if (app.isXpModule) {
+                    toast(R.string.uninstall_module_toast)
+                } else {
+                    confirm = ConfirmAction.Remove(app)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    val action = confirm
+    if (action != null) {
+        val (titleRes, hintRes) =
+                when (action) {
+                    is ConfirmAction.Remove -> R.string.uninstall_app to R.string.uninstall_app_hint
+                    is ConfirmAction.Clear -> R.string.app_clear to R.string.app_clear_hint
+                    is ConfirmAction.Stop -> R.string.app_stop to R.string.app_stop_hint
+                }
+        AlertDialog(
+                onDismissRequest = { confirm = null },
+                title = { Text(stringResource(titleRes)) },
+                text = { Text(context.getString(hintRes, action.app.name)) },
+                confirmButton = {
+                    TextButton(
+                            onClick = {
+                                confirm = null
+                                when (action) {
+                                    is ConfirmAction.Remove -> {
+                                        onLoadingStart()
+                                        scope.launch(Dispatchers.IO) {
+                                                repo.unInstall(
+                                                        action.app.packageName,
+                                                        userId,
+                                                        resultLive,
+                                                )
+                                        }
+                                    }
+                                    is ConfirmAction.Clear -> {
+                                        onLoadingStart()
+                                        scope.launch(Dispatchers.IO) {
+                                                repo.clearApkData(
+                                                        action.app.packageName,
+                                                        userId,
+                                                        resultLive,
+                                                )
+                                        }
+                                    }
+                                    is ConfirmAction.Stop -> {
+                                        try {
+                                            BlackBoxCore.get()
+                                                    .stopPackage(action.app.packageName, userId)
+                                            toast(
+                                                    context.getString(
+                                                            R.string.is_stop,
+                                                            action.app.name,
+                                                    )
+                                            )
+                                        } catch (e: Exception) {
+                                            Log.e("AppsPage", "stopPackage: ${e.message}")
+                                        }
+                                    }
+                                }
+                            }
+                    ) {
+                        Text(stringResource(R.string.done))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirm = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+        )
+    }
+}
+
+private sealed class ConfirmAction(val app: AppInfo) {
+    class Remove(app: AppInfo) : ConfirmAction(app)
+    class Clear(app: AppInfo) : ConfirmAction(app)
+    class Stop(app: AppInfo) : ConfirmAction(app)
+}
+
+@Composable
+private fun SheetAction(@StringRes labelRes: Int, onClick: () -> Unit) {
+    TextButton(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    ) {
+        Text(
+                stringResource(labelRes),
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Start,
+        )
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun AppCell(app: AppInfo, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Column(
+            modifier =
+                    Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val bitmap = remember(app) { iconToBitmap(app.icon) }
+        if (bitmap != null) {
+            Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = app.name,
+                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                    contentScale = ContentScale.Fit,
             )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in initViewPager: ${e.message}")
-        }
-    }
-
-    private fun initFab() {
-        try {
-            viewBinding.fab.setOnClickListener {
-                try {
-                    val userId = viewBinding.viewPager.currentItem
-                    val intent = Intent(this, ListActivity::class.java)
-                    intent.putExtra("userID", userId)
-                    apkPathResult.launch(intent)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error launching ListActivity: ${e.message}")
-                }
+        } else {
+            Box(
+                    modifier =
+                            Modifier.size(52.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                        "?",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.titleMedium,
+                )
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in initFab: ${e.message}")
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+                app.name,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+        )
     }
+}
 
-    fun showFloatButton(show: Boolean) {
+private fun iconToBitmap(icon: Drawable?): Bitmap? =
         try {
-            val tranY: Float = Resolution.convertDpToPixel(120F, App.getContext())
-            val time = 200L
-            if (show) {
-                viewBinding.fab.animate().translationY(0f).alpha(1f).setDuration(time).start()
-            } else {
-                viewBinding.fab.animate().translationY(tranY).alpha(0f).setDuration(time).start()
-            }
+            icon?.toBitmap(128, 128)
         } catch (e: Exception) {
-            Log.e(TAG, "Error in showFloatButton: ${e.message}")
+            null
         }
-    }
 
-    fun scanUser() {
-        try {
-            val userList = BlackBoxCore.get().users
-
-            if (fragmentList.size == userList.size) {
-                fragmentList.add(AppsFragment.newInstance(fragmentList.size))
-            } else if (fragmentList.size > userList.size + 1) {
-                fragmentList.removeLast()
-            }
-
-            mViewPagerAdapter.notifyDataSetChanged()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in scanUser: ${e.message}")
-        }
-    }
-
-    private fun updateUserRemark(userId: Int) {
-        try {
-            var remark =
-                    AppManager.mRemarkSharedPreferences.getString("Remark$userId", "User $userId")
-            if (remark.isNullOrEmpty()) {
-                remark = "User $userId"
-            }
-
-            viewBinding.toolbarLayout.toolbar.subtitle = remark
-        } catch (e: Exception) {
-            Log.e(TAG, "Error updating user remark: ${e.message}")
-            viewBinding.toolbarLayout.toolbar.subtitle = "User $userId"
-        }
-    }
-
-    private val apkPathResult =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-                try {
-                    if (it.resultCode == RESULT_OK) {
-                        it.data?.let { data ->
-                            val userId = data.getIntExtra("userID", 0)
-                            val source = data.getStringExtra("source")
-                            if (source != null) {
-                                fragmentList[userId].installApk(source)
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error handling APK path result: ${e.message}")
-                }
-            }
-
-    override fun onCreateOptionsMenu(menu: Menu?): Boolean {
-        try {
-            menuInflater.inflate(R.menu.menu_main, menu)
-            return true
-        } catch (e: Exception) {
-            Log.e(TAG, "Error creating options menu: ${e.message}")
-            return false
-        }
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        try {
-            when (item.itemId) {
-                R.id.main_git -> {
-                    val intent =
-                            Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/mirket-bey/Phantom-Sandbox")
-                            )
-                    startActivity(intent)
-                }
-                R.id.main_setting -> {
-                    SettingActivity.start(this)
-                }
-                R.id.fake_location -> {
-
-                    val intent = Intent(this, FakeManagerActivity::class.java)
-                    intent.putExtra("userID", currentUser)
-                    startActivity(intent)
-                }
-                R.id.tunnel_mode -> {
-                    TunnelActivity.start(this, currentUser)
-                }
-            }
-
-            return true
-        } catch (e: Exception) {
-            Log.e(TAG, "Error handling menu item selection: ${e.message}")
-            return false
-        }
+/** Observe a LiveData for the lifetime of the composition, on [owner]'s lifecycle. */
+@Composable
+private fun <T> ObserveLiveData(
+        owner: LifecycleOwner,
+        live: LiveData<T>,
+        onChange: (T?) -> Unit,
+) {
+    DisposableEffect(live) {
+        val observer = Observer<T> { onChange(it) }
+        live.observe(owner, observer)
+        onDispose { live.removeObserver(observer) }
     }
 }

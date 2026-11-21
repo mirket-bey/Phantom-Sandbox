@@ -4,7 +4,6 @@ import top.niunaijun.blackboxa.data.AppsRepository
 import top.niunaijun.blackboxa.data.FakeLocationRepository
 import top.niunaijun.blackboxa.data.GmsRepository
 
-import top.niunaijun.blackboxa.view.apps.AppsFactory
 import top.niunaijun.blackboxa.view.fake.FakeLocationFactory
 import top.niunaijun.blackboxa.view.gms.GmsFactory
 import top.niunaijun.blackboxa.view.list.ListFactory
@@ -20,10 +19,6 @@ object InjectionUtil {
     private val gmsRepository = GmsRepository()
 
     private val fakeLocationRepository = FakeLocationRepository()
-
-    fun getAppsFactory() : AppsFactory {
-        return AppsFactory(appsRepository)
-    }
 
     fun getListFactory(): ListFactory {
         return ListFactory(appsRepository)

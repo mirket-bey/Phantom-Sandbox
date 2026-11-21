@@ -53,7 +53,7 @@ public final class LeakGuardService extends VpnService {
      * stopSelf() and killProcess() — the same "stop = process death" pattern PhantomTorService
      * uses, and immune to any binding.
      */
-    public static final String ACTION_STOP = "top.niunaijun.blackbox.guard.STOP";
+    public static final String ACTION_STOP = "com.mirketbey.phantomsandbox.guard.STOP";
 
     /** Self-release once ":black"'s liveness beacon has been silent this long AND no virtual
      *  app process is alive (see Liveness). Past the idle-shutdown window by design: a live

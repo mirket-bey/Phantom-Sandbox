@@ -106,6 +106,19 @@
     <string name="loader_squares">Chasing squares</string>
     <string name="loader_segments">Sliding dashes</string>
     <string name="loader_bars">Breathing bars</string>
+    <string name="welcome_step_core">Starting the sandbox core…</string>
+    <string name="welcome_step_apps">Preparing installed apps…</string>
+
+    <!-- Ring-style scoped settings: app > profile > system defaults -->
+    <string name="profile_settings">Profile settings</string>
+    <string name="defaults_settings">Default settings</string>
+    <string name="defaults_header">These are the settings a profile starts with when it has none of its own. The ring: an app\'s own settings beat the profile\'s, and the profile\'s beat these defaults.</string>
+    <string name="copy_to_defaults">Copy this profile\'s tunnel settings to defaults</string>
+    <string name="copied_to_defaults">Copied — new profiles start with these tunnel settings</string>
+    <string name="profile_tunnel_desc">Takes effect the next time the profile\'s apps start.</string>
+    <string name="fake_location_for_app">Fake location for %s</string>
+    <string name="step_location">Setting fake location…</string>
+
     <string name="launch_step_tor">Bringing up the Tor tunnel…</string>
     <string name="launch_step_proxy">Connecting through your proxy…</string>
     <string name="launch_step_identity">Applying profile identity…</string>

@@ -66,4 +66,19 @@
     <string name="disable_gms">Disable Service</string>
     <string name="disable_gms_hint">Clear the current Google service environment? Google service data will be cleared.</string>
     <string name="no_gms">Currently, there is no Google service environment on mobile phones.</string>
+
+    <!-- Per-profile network tunnel -->
+    <string name="tunnel_mode">Network Tunnel</string>
+    <string name="tunnel_header">Network mode for this profile. The tunnel starts automatically when a sandboxed app launches and stops shortly after the last one exits.</string>
+    <string name="tunnel_direct">Direct — no tunnel</string>
+    <string name="tunnel_direct_desc">Traffic connects without any protection.</string>
+    <string name="tunnel_tor">Tor</string>
+    <string name="tunnel_tor_desc">Traffic exits through the built-in Tor daemon. Shows a VPN key icon while active.</string>
+    <string name="tunnel_custom">Custom proxy</string>
+    <string name="tunnel_custom_desc">Traffic goes through your own SOCKS5 or HTTP proxy.</string>
+    <string name="tunnel_custom_url">Proxy URL</string>
+    <string name="tunnel_custom_hint">socks5://host:port or http://host:port</string>
+    <string name="tunnel_save">Save</string>
+    <string name="tunnel_saved">Saved. Applies the next time the profile\'s apps start.</string>
+    <string name="tunnel_save_failed">Could not save the tunnel settings</string>
 </resources>

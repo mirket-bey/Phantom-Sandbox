@@ -22,7 +22,7 @@
                 android:layout_height="24dp"
                 android:layout_gravity="top|start"
                 android:visibility="invisible"
-                app:bg_color="@color/primary"
+                app:bg_color="?attr/colorPrimary"
                 app:position="left_top"
                 app:side_length="22dp"
                 app:text="XP"

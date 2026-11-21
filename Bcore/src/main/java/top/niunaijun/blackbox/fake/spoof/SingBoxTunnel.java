@@ -218,7 +218,8 @@ final class SingBoxTunnel implements CommandServerHandler {
      * Other link types (ss://, vmess://, vless://, trojan://...) will come with the
      * fallback proxy-list feature and are rejected loudly meanwhile.
      */
-    private static JSONObject parseProxyUrl(String url) throws JSONException {
+    // public: TunnelConfig.proxyUrlError() exposes this exact validation to the settings UI.
+    public static JSONObject parseProxyUrl(String url) throws JSONException {
         JSONObject out = new JSONObject();
         out.put("tag", "out");
         if (url == null || url.trim().isEmpty()) {

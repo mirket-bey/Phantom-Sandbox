@@ -7,4 +7,36 @@
     <color name="primary_text">#212121</color>
     <color name="secondary_text">#757575</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Material 3 color roles: a neutral "graphite" scheme derived from the
+         brand color #3F3F3F. Light scheme only (the app forces light mode). -->
+    <color name="m3_primary">#3F3F3F</color>
+    <color name="m3_on_primary">#FFFFFF</color>
+    <color name="m3_primary_container">#E4E2E2</color>
+    <color name="m3_on_primary_container">#1D1B1C</color>
+    <color name="m3_secondary">#5C5E5E</color>
+    <color name="m3_on_secondary">#FFFFFF</color>
+    <color name="m3_secondary_container">#E0E2E2</color>
+    <color name="m3_on_secondary_container">#191C1C</color>
+    <color name="m3_tertiary">#5B5D64</color>
+    <color name="m3_on_tertiary">#FFFFFF</color>
+    <color name="m3_tertiary_container">#E0E2EA</color>
+    <color name="m3_on_tertiary_container">#181A20</color>
+    <color name="m3_error">#BA1A1A</color>
+    <color name="m3_on_error">#FFFFFF</color>
+    <color name="m3_error_container">#FFDAD6</color>
+    <color name="m3_on_error_container">#410002</color>
+    <color name="m3_background">#FCFCFC</color>
+    <color name="m3_on_background">#1B1C1C</color>
+    <color name="m3_surface">#FCFCFC</color>
+    <color name="m3_on_surface">#1B1C1C</color>
+    <color name="m3_surface_variant">#E0E3E3</color>
+    <color name="m3_on_surface_variant">#434747</color>
+    <color name="m3_outline">#737777</color>
+    <color name="m3_outline_variant">#C3C7C7</color>
+    <color name="m3_surface_container_lowest">#FFFFFF</color>
+    <color name="m3_surface_container_low">#F5F6F6</color>
+    <color name="m3_surface_container">#EFF0F0</color>
+    <color name="m3_surface_container_high">#E9EAEB</color>
+    <color name="m3_surface_container_highest">#E4E5E5</color>
 </resources>

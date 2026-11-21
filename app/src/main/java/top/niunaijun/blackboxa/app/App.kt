@@ -66,6 +66,13 @@ class App : Application() {
         try {
             super.onCreate()
             AppManager.doOnCreate(mContext)
+
+            // Material You: on Android 12+ every XML screen inherits the
+            // wallpaper-derived color scheme (the M3 theme maps its color
+            // roles to it); below 12 the static graphite scheme stays.
+            // Compose screens apply the same scheme via PhantomTheme.
+            com.google.android.material.color.DynamicColors
+                    .applyToActivitiesIfAvailable(this)
         } catch (e: Exception) {
             Log.e("App", "Error in onCreate: ${e.message}")
         }

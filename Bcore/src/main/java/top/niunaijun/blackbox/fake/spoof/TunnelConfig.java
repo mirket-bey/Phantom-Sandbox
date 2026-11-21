@@ -48,6 +48,22 @@ public final class TunnelConfig {
         return new TunnelConfig(mode, torMaxCircuits, proxyListUrl, url == null ? "" : url);
     }
 
+    /**
+     * Validate a CUSTOM_PROXY URL with the SAME parser the tunnel uses when it starts
+     * (SingBoxTunnel.parseProxyUrl) — the UI must never accept a URL the tunnel would
+     * reject at startup (that failure mode is a FAILED bridge, not a form error).
+     * Returns null when ok, otherwise a human-readable reason for the settings form.
+     */
+    public static String proxyUrlError(String url) {
+        try {
+            SingBoxTunnel.parseProxyUrl(url);
+            return null;
+        } catch (Exception e) {
+            String msg = e.getMessage();
+            return msg == null || msg.isEmpty() ? "Invalid proxy URL" : msg;
+        }
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", VERSION);

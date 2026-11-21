@@ -19,8 +19,18 @@ so all their syscalls and Binder traffic pass through this app's own process
 first, which is what makes spoofing possible without root.
 
 Core engine is Java/C++ (module `Bcore`), original BlackBox code. UI is
-currently 100% the original View/XML UI (module `app`); Compose has not been
-added yet (plan: add it alongside the XML UI, not a rewrite).
+module `app`. 2026-11-21, user's standing decision: **the UI moves to Jetpack
+Compose + Material 3** ("dynamic, stylish" — dynamic = Material You), screens
+migrating one at a time; until a screen is converted it runs on the
+**Material 3 XML theme** (done app-wide the same day, so both UI layers look
+alike). Compose toolchain: `org.jetbrains.kotlin.plugin.compose` (version =
+Kotlin 2.2.10) + `compose-bom:2025.06.00` + material3 + activity-compose;
+`PhantomTheme` (app `ui/theme/`) applies `dynamicLightColorScheme` on
+Android 12+ / graphite fallback below, and `App.onCreate` calls
+`DynamicColors.applyToActivitiesIfAvailable` so the XML screens get the same
+wallpaper palette. Hard gotcha learned: activity-compose bumps androidx.activity
+to 1.10, whose `onNewIntent(Intent)` is NON-nullable — WelcomeActivity was
+patched accordingly. First Compose screen: `TunnelActivity`.
 
 **Hard product boundary, never relax this:** region/country selection is a
 privacy/testing feature (per-profile SIM, time zone, language, fake location).
@@ -448,8 +458,9 @@ from the user:
 - Still TODO in this area: sing-box log capture (its own logs go to the
   CommandClient log stream, not logcat; crash file path above is the only
   current window), ~~TOR outbound~~ (done — see "Tor daemon" above), fallback proxy list
-  (opt-in + warning, never default, per the standing rule), TunnelConfig
-  write-side + settings UI, then the native hook that moves virtual-app
+  (opt-in + warning, never default, per the standing rule), ~~TunnelConfig
+  write-side + settings UI~~ (done 2026-11-21 — see "Tunnel settings UI"
+  below), then the native hook that moves virtual-app
   traffic into the profile's port (**v1 DONE** `connect()` bridge, **v2 DONE**
   `getaddrinfo()` fake-IP DNS-through-tunnel, **v3 DONE** netd/Java class via
   `android_getaddrinfofornet`, **v4 DONE** raw-UDP/53 fake-DNS responder — see
@@ -640,6 +651,38 @@ from the user:
   files dir) and verified on-device (`.../Android/data/org.mozilla.firefox`
   etc.). Symlinks are NOT an option on non-rooted Android (FUSE rejects them).
 
+### Tunnel settings UI + Material 3 migration — VERIFIED on device (2026-11-21)
+- **User's standing UI decision:** the app UI moves to Material 3 (Material
+  Components XML, current version) — not Compose. `Theme.BlackBox` parent is
+  now `Theme.Material3.Light.NoActionBar`; full M3 color-role set defined in
+  colors.xml as a neutral "graphite" scheme derived from the brand #3F3F3F
+  (incl. the surfaceContainer roles). Only themes.xml had referenced M2-only
+  attrs — no layout did, so the swap was contained. Verified on the Xiaomi:
+  main/fake-location/settings screens, M3 popup menus and switches render
+  correctly; the afollestad `MaterialDialog` (M2-era lib) still renders under
+  M3 (M2 look — replace with M3 dialogs gradually); `colorPrimaryVariant`/
+  `colorSecondaryVariant` are gone from the theme (status bar uses the brand
+  color directly).
+- **New screen: `view/tunnel/TunnelActivity`** ("Network Tunnel" in the main
+  overflow menu, acts on the current profile): radio selector
+  Direct/Tor/Custom-proxy + outlined URL field (enabled only for custom).
+  Saves `tunnel.json` via **`TunnelStore.set()`** (Bcore): atomic
+  tmp+fsync+rename, `mkdirs` for never-launched profiles. Custom URLs are
+  validated with the EXACT parser the tunnel uses at start
+  (`SingBoxTunnel.parseProxyUrl` made public via
+  `TunnelConfig.proxyUrlError()`) — the form can never accept a URL that
+  would only fail later as a dead bridge. Config is rebuilt with
+  `withMode().withCustomProxyUrl()` on top of the stored one so
+  UI-invisible fields survive.
+- Apply semantics: TunnelManager re-reads tunnel.json per process start, so
+  a saved change takes effect on the profile's next COLD app start (toast
+  says so; matches every other profile setting).
+- Device-verified round-trip: read pre-fill (TOR), inline error on empty
+  custom URL, save CUSTOM → file contents checked via run-as → reload
+  pre-fills → restored TOR. MIUI input-text gotcha again: verify typed URLs
+  with a screenshot; keyboard covered Save once (position changes when IME
+  opens).
+
 ### Null-VPN leak guard (`LeakGuardService` + `GuardHook`) — VERIFIED on device (2026-11-19/20)
 - Verified end-to-end (profile 0 TOR): guard armed (`tun0` 10.114.0.1 + fd00::1), tor binder
   attached, ORCONNs bypass capture via protect(), funnel exit `185.220.101.14` vs real
@@ -777,11 +820,12 @@ from the user:
   so it needs a different hook point than the Settings-provider trick used
   for `android_id` — look at `IActivityManagerProxy`'s `bindService` handling
   first.
-- **Compose UI / profile picker ("TikTok 1/2/3" style menu) / settings
-  screen** (including the future tunnel-mode picker and the "..." menu that
-  will eventually expose the opt-in proxy-list link). Not started — current
-  UI is still 100% the original XML/View BlackBox UI. Plan discussed: add
-  Compose alongside it for new screens rather than rewriting everything.
+- **Profile picker ("TikTok 1/2/3" style menu) / richer settings screens.**
+  The tunnel-mode picker is DONE (see "Tunnel settings UI" above, built on
+  the new Material 3 theme — the UI direction changed from "add Compose" to
+  "Material 3 XML" per the user, 2026-11-21). Still open: the "..." menu
+  that will eventually expose the opt-in proxy-list link, and restyling the
+  older screens' remaining M2-look parts (MaterialDialog usages).
 - **Xposed-style module runner.** Investigated and deprioritized: confirmed
   the motor only *hides* Xposed traces (`NativeCore.hideXposed()`,
   `StackTraceFilter`, `AntiDetection.cpp`) and has zero module-loading code

@@ -25,6 +25,7 @@ import top.niunaijun.blackboxa.view.base.LoadingActivity
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
 import top.niunaijun.blackboxa.view.list.ListActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
+import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
 
 class MainActivity : LoadingActivity() {
 
@@ -414,10 +415,13 @@ class MainActivity : LoadingActivity() {
                     SettingActivity.start(this)
                 }
                 R.id.fake_location -> {
-                    
+
                     val intent = Intent(this, FakeManagerActivity::class.java)
                     intent.putExtra("userID", currentUser)
                     startActivity(intent)
+                }
+                R.id.tunnel_mode -> {
+                    TunnelActivity.start(this, currentUser)
                 }
             }
 

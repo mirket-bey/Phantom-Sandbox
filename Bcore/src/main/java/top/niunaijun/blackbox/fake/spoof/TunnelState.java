@@ -34,8 +34,25 @@ public final class TunnelState {
         return new File(BEnvironment.getSystemDir(), "bridge-" + userId + ".json");
     }
 
+    /**
+     * Heartbeat touch of a READY bridge file (TunnelManager's 5s tick). Identical write,
+     * silent: NetBridge watches updatedAt and treats a stale READY as writer-death
+     * (fail closed), so this must run periodically without flooding the log.
+     */
+    public static void beat(int userId, int port) {
+        writeQuiet(userId, State.READY, port);
+    }
+
     /** Never throws: the server must keep running even if the bridge state can't be saved. */
     public static void write(int userId, State state, int port) {
+        writeInternal(userId, state, port, true);
+    }
+
+    private static void writeQuiet(int userId, State state, int port) {
+        writeInternal(userId, state, port, false);
+    }
+
+    private static void writeInternal(int userId, State state, int port, boolean log) {
         File target = fileFor(userId);
         File tmp = new File(target.getAbsolutePath() + ".tmp");
         try {
@@ -62,7 +79,9 @@ public final class TunnelState {
                 tmp.delete();
                 return;
             }
-            Log.d(TAG, "bridge state userId=" + userId + " -> " + state + " port=" + port);
+            if (log) {
+                Log.d(TAG, "bridge state userId=" + userId + " -> " + state + " port=" + port);
+            }
         } catch (Exception e) {
             Log.w(TAG, "failed to write bridge state for userId=" + userId, e);
             //noinspection ResultOfMethodCallIgnored

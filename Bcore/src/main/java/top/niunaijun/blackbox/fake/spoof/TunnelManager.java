@@ -21,6 +21,16 @@ import top.niunaijun.blackbox.BlackBoxCore;
 public final class TunnelManager {
     private static final String TAG = "TunnelManager";
     private static final ScheduledExecutorService SCHEDULER = Executors.newSingleThreadScheduledExecutor();
+    /** Dedicated heartbeat thread (never the SCHEDULER: a slow tunnel.start() must not stall
+     *  the liveness beat and make the guard/tor think this process died). */
+    private static final ScheduledExecutorService HEARTBEAT = Executors.newSingleThreadScheduledExecutor();
+    private static final long HEARTBEAT_INTERVAL_MS = 5000L;
+    /** Guard/tor beacon older than this (while we still want them) => that process died
+     *  silently => re-arm. Generous so slow starts / consent dialogs never false-trigger. */
+    private static final long BEACON_REARM_MS = 20000L;
+    private static volatile long sLastGuardReArmMs = 0;
+    private static final long[] sLastTorReArmMs = new long[TorDaemon.MAX_SLOTS];
+    private static volatile boolean sHeartbeatStarted = false;
     private static final Map<Integer, ScheduledFuture<?>> PENDING_SHUTDOWN = new ConcurrentHashMap<>();
     /** Profiles with an active or starting tunnel. */
     private static final Map<Integer, Boolean> ACTIVE = new ConcurrentHashMap<>();
@@ -56,17 +66,88 @@ public final class TunnelManager {
 
     /** Arm the leak guard only for a pure-TOR set of running profiles (see NONE_USERS /
      *  CUSTOM_USERS for why every other mode must keep the guard off). */
+    private static synchronized boolean guardWanted() {
+        return !ACTIVE.isEmpty() && NONE_USERS.isEmpty() && CUSTOM_USERS.isEmpty();
+    }
+
     private static synchronized void evaluateGuard() {
-        boolean want = !ACTIVE.isEmpty() && NONE_USERS.isEmpty() && CUSTOM_USERS.isEmpty();
-        if (want) {
+        if (guardWanted()) {
             LeakGuardService.ensureRunning(BlackBoxCore.getContext());
         } else {
             LeakGuardService.release(BlackBoxCore.getContext());
         }
     }
 
+    /** Started once; keeps Liveness beacons fresh and resurrects silently-dead guard/tor. */
+    private static void startHeartbeat() {
+        if (sHeartbeatStarted) return;
+        synchronized (TunnelManager.class) {
+            if (sHeartbeatStarted) return;
+            sHeartbeatStarted = true;
+            HEARTBEAT.scheduleWithFixedDelay(TunnelManager::heartbeatTick,
+                    HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * Liveness heartbeat + resurrection watchdog (see {@link Liveness} for the why):
+     *  - beat "live.json" while the tunnel subsystem is engaged at all — the guard and tor
+     *    watchdogs release themselves when it goes silent AND no virtual app is alive
+     *    (this is what bounds the MIUI :black-death orphan window);
+     *  - touch every READY bridge file's updatedAt — NetBridge fails closed on stale READY;
+     *  - re-arm guard/tor whose beacon died while we still want them (a silently dead guard
+     *    means the leak guard failed OPEN; a dead tor silently blackholes TOR profiles).
+     */
+    private static void heartbeatTick() {
+        try {
+            boolean engaged = !RUNNING.isEmpty() || !ACTIVE.isEmpty() || !NONE_USERS.isEmpty()
+                    || !CUSTOM_USERS.isEmpty() || !PENDING_SHUTDOWN.isEmpty();
+            if (!engaged) return;
+            Liveness.beat(Liveness.BLACK);
+            for (Map.Entry<Integer, SingBoxTunnel> e : RUNNING.entrySet()) {
+                int port = e.getValue().getSocksPort();
+                if (port > 0) TunnelState.beat(e.getKey(), port);
+            }
+            long now = System.currentTimeMillis();
+            // Reverse orphans: beacon ALIVE but nothing wants it anymore = a stop intent we
+            // sent got lost (MIUI background-start limits). Re-send every tick until silence;
+            // both stop paths are idempotent self-kills, so spam is harmless by construction.
+            if (!guardWanted() && Liveness.ageMs(Liveness.GUARD) < BEACON_REARM_MS) {
+                LeakGuardService.release(BlackBoxCore.getContext());
+            }
+            for (int slot = 0; slot < TorDaemon.MAX_SLOTS; slot++) {
+                int reservedBy = -1;
+                for (Map.Entry<Integer, Integer> r : TOR_SLOTS.entrySet()) {
+                    if (r.getValue() == slot) { reservedBy = r.getKey(); break; }
+                }
+                if (reservedBy < 0 && Liveness.ageMs(Liveness.torBeacon(slot)) < BEACON_REARM_MS) {
+                    Log.w(TAG, "unreserved tor slot=" + slot + " alive — forcing stop");
+                    TorDaemon.forceStop(BlackBoxCore.getContext(), slot);
+                }
+            }
+            if (guardWanted() && Liveness.ageMs(Liveness.GUARD) > BEACON_REARM_MS
+                    && now - sLastGuardReArmMs > 30000L) {
+                sLastGuardReArmMs = now; // rate limit: a user who never taps the consent
+                Log.w(TAG, "guard beacon stale — re-arming leak guard"); // dialog gets
+                LeakGuardService.ensureRunning(BlackBoxCore.getContext()); // nudged at most
+            } // every 30s, not every tick
+            for (Map.Entry<Integer, Integer> e : TOR_SLOTS.entrySet()) {
+                int slot = e.getValue();
+                if (Liveness.ageMs(Liveness.torBeacon(slot)) > BEACON_REARM_MS
+                        && now - sLastTorReArmMs[slot] > 30000L) {
+                    sLastTorReArmMs[slot] = now;
+                    Log.w(TAG, "tor beacon stale slot=" + slot + " — re-arming daemon");
+                    TorDaemon.reassure(BlackBoxCore.getContext(), slot, exitCountryFor(e.getKey()));
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "heartbeat tick failed", t); // never kill the schedule
+        }
+    }
+
     /** Call when a process of a profile starts. Cancels any pending shutdown; starts the tunnel if idle. */
     public static void onProcessStarted(int userId) {
+        startHeartbeat();
         ScheduledFuture<?> pending = PENDING_SHUTDOWN.remove(userId);
         if (pending != null) {
             pending.cancel(false);

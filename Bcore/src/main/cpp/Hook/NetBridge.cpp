@@ -105,13 +105,24 @@ enum StateKind {
     STATE_READY = 2,
     STATE_FAILED = 3,
     STATE_OFF = 4,
+    STATE_STALE = 5, // READY but the writer (:black) stopped heart-beating updatedAt: the
+                     // sing-box behind the port is dead (MIUI kills :black with the screen
+                     // off — observed 2026-11-19/20). Treat as down: dialing the frozen port
+                     // would hang or leak ECONNREFUSED forever. A real :black restart ALWAYS
+                     // rewrites the file starting at "starting", so refusing a stale READY
+                     // never refuses a live tunnel.
 };
+
+// A READY whose updatedAt is older than this is STATE_STALE. TunnelManager touches it every
+// 5s; 6 missed beats tolerates MIUI freeze jitter without trusting a dead writer.
+#define BRIDGE_STALE_MS 30000LL
 
 struct BridgeState {
     int kind;
     int port;
     char user[64];
     char pass[128];
+    long long updated_ms; // writer's System.currentTimeMillis at last write (wall clock, UTC)
 };
 
 static pthread_mutex_t g_state_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -125,6 +136,26 @@ static long long now_ms() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Wall clock — ONLY for comparing against the writer's updatedAt (its clock, epoch-based).
+// Never use for durations (NTP/DST/manual jumps). Negative age (clock moved back) means
+// "fresh" — a clock jump must not fake a writer death.
+static long long now_real_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (long long) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static const char *state_name(int kind) {
+    switch (kind) {
+        case STATE_MISSING: return "missing";
+        case STATE_STARTING: return "starting";
+        case STATE_READY: return "ready";
+        case STATE_FAILED: return "failed";
+        case STATE_OFF: return "off";
+        default: return "stale";
+    }
 }
 
 // Tiny parser for OUR OWN single-line JSON written by TunnelState.java. No JSON lib needed;
@@ -153,6 +184,15 @@ static int json_int(const char *buf, const char *key, int fallback) {
     return atoi(p);
 }
 
+static long long json_long(const char *buf, const char *key, long long fallback) {
+    char pattern[64];
+    snprintf(pattern, sizeof(pattern), "\"%s\":", key);
+    const char *p = strstr(buf, pattern);
+    if (!p) return fallback;
+    p += strlen(pattern);
+    return strtoll(p, nullptr, 10);
+}
+
 // Caller holds no locks. Takes g_state_lock internally; returns a snapshot by value.
 static BridgeState read_state() {
     pthread_mutex_lock(&g_state_lock);
@@ -166,6 +206,7 @@ static BridgeState read_state() {
             // Seen before but gone -> tunnel was stopped while we live: fail closed.
             g_cached.kind = g_file_was_seen ? STATE_OFF : STATE_MISSING;
             g_cached.port = -1;
+            g_cached.updated_ms = 0;
         } else {
             g_file_was_seen = true;
             int fd = open(g_state_path, O_RDONLY | O_CLOEXEC);
@@ -175,11 +216,13 @@ static BridgeState read_state() {
             if (n < 0) {
                 g_cached.kind = STATE_FAILED;
                 g_cached.port = -1;
+                g_cached.updated_ms = 0;
             } else {
                 buf[n] = '\0';
                 char state[32] = "";
                 json_str(buf, "state", state, sizeof(state));
                 g_cached.port = json_int(buf, "port", -1);
+                g_cached.updated_ms = json_long(buf, "updatedAt", 0);
                 g_cached.user[0] = '\0';
                 g_cached.pass[0] = '\0';
                 json_str(buf, "user", g_cached.user, sizeof(g_cached.user));
@@ -193,6 +236,13 @@ static BridgeState read_state() {
         }
     }
     BridgeState snapshot = g_cached;
+    // Heartbeat staleness is judged against the wall clock at RETURN, not at file-read time,
+    // so a cached READY correctly decays to STALE between reads (250ms cache << 30s window).
+    if (snapshot.kind == STATE_READY && snapshot.updated_ms > 0 &&
+        now_real_ms() - snapshot.updated_ms > BRIDGE_STALE_MS) {
+        snapshot.kind = STATE_STALE;
+        snapshot.port = -1;
+    }
     pthread_mutex_unlock(&g_state_lock);
     return snapshot;
 }
@@ -779,8 +829,16 @@ static int connect_via_bridge(int fd, const struct sockaddr *target, socklen_t l
     BridgeState st = read_state();
     while (true) {
         if (st.kind == STATE_READY && st.port > 0) break;
+        if (st.kind == STATE_STALE) {
+            // Writer silent: the port in the file belongs to a dead sing-box (":black" was
+            // killed). Refuse NOW instead of waiting out the bootstrap timeout — and unlike
+            // dialing the frozen port, the app gets a clean ENETUNREACH it can retry on.
+            LOGW("bridge heartbeat stale -> refusing connect (funnel writer presumed dead)");
+            errno = ENETUNREACH;
+            return -1;
+        }
         if (st.kind == STATE_FAILED || st.kind == STATE_OFF) {
-            LOGW("tunnel state=%d -> refusing connect (fail closed)", st.kind);
+            LOGW("tunnel state=%s -> refusing connect (fail closed)", state_name(st.kind));
             errno = ENETUNREACH;
             return -1;
         }
@@ -790,8 +848,8 @@ static int connect_via_bridge(int fd, const struct sockaddr *target, socklen_t l
             return -1;
         }
         if (!logged_wait) {
-            LOGI("tunnel not ready (state=%d), holding connect open (max %d ms)", st.kind,
-                 BRIDGE_WAIT_TIMEOUT_MS);
+            LOGI("tunnel not ready (state=%s), holding connect open (max %d ms)",
+                 state_name(st.kind), BRIDGE_WAIT_TIMEOUT_MS);
             logged_wait = true;
         }
         usleep(BRIDGE_POLL_INTERVAL_MS * 1000);

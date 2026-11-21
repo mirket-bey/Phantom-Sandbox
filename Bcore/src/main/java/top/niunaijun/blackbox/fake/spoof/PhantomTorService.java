@@ -249,12 +249,50 @@ public class PhantomTorService extends Service {
         torThread.setDaemon(true);
         torThread.start();
         breadcrumb(logPath, "tor thread started");
+        startLiveness(TorDaemon.slotForPort(socksPort));
         return START_NOT_STICKY;
+    }
+
+    /** How long ":black"'s beacon must be silent before we treat ourselves as an orphan.
+     *  Matches the guard's window: tor and the guard tear down together, past idle-shutdown. */
+    private static final long ORPHAN_RELEASE_MS = 35000L;
+    private volatile boolean livenessStop = false;
+
+    /**
+     * Beat this slot's liveness beacon (TunnelManager re-arms us if it goes stale while a
+     * reservation exists) and self-exit when orphaned: ":black" silent AND no virtual app of
+     * ours alive. We stay warm while an app is still up (a ":black" reconnect can reuse this
+     * daemon's already-built circuits via startService reuse), but never outlive every app.
+     */
+    private void startLiveness(final int slot) {
+        if (slot < 0) return;
+        final String beacon = Liveness.torBeacon(slot);
+        Thread t = new Thread(() -> {
+            Liveness.beat(beacon); // immediate first beat so the manager sees us fast
+            while (!livenessStop) {
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                if (livenessStop) break;
+                Liveness.beat(beacon);
+                if (Liveness.ageMs(Liveness.BLACK) > ORPHAN_RELEASE_MS
+                        && !Liveness.virtualAppsRunning(getPackageName())) {
+                    breadcrumb(lastLogPath, ":black beacon stale & no virtual app — orphan tor self-exit");
+                    Process.killProcess(Process.myPid());
+                    return;
+                }
+            }
+        }, "phantom-tor-liveness");
+        t.setDaemon(true);
+        t.start();
     }
 
     @Override
     public void onDestroy() {
         // tor cannot be stopped in-process; ending the process is the shutdown path.
+        livenessStop = true; // stop beating: a dead-but-beating daemon would never be revived
         breadcrumb(lastLogPath, "onDestroy (service stopped from outside?)");
         guardHandler = null; // pending rebind/retry posts die with the process; and killing
         Process.killProcess(Process.myPid()); // this also implicitly releases the guard bind

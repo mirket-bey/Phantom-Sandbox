@@ -183,6 +183,77 @@ int main() {
     rl = answer(q, qlen, r);
     CHECK(rl == 0, "response input -> dropped");
 
+    // ---- bridge-state heartbeat staleness ------------------------------------------------
+    // The MIUI orphan class: ":black" dies with the screen off, the READY file stays on disk
+    // with a dead port behind it. read_state() must decay such a READY to STATE_STALE (and
+    // port=-1) purely from a stale updatedAt, while a fresh READY, a future-dated updatedAt
+    // (clock jump back must not fake death), a missing updatedAt (upgrade compat: old file),
+    // and non-READY states (OFF stays OFF, not "stale") all keep their meaning.
+    printf("bridge READY decays to STALE when the writer stops heart-beating\n");
+    char state_path[] = "/tmp/phantom-bridge-test.json";
+    strcpy(g_state_path, state_path);
+
+    // Helper: write a state file with an explicit updatedAt, then force cache revalidation
+    // (the 250ms cache would otherwise hide the rewrite; staleness itself is judged at
+    // return-time, so the reset only controls the FILE read, not the decay).
+    auto write_state = [&](const char *state, int port, long long updated_ms) {
+        FILE *f = fopen(state_path, "w");
+        fprintf(f, "{\"state\":\"%s\",\"port\":%d,\"user\":\"\",\"pass\":\"\","
+                   "\"updatedAt\":%lld}", state, port, updated_ms);
+        fclose(f);
+        g_cache_valid = false;
+    };
+    auto stale_read = [&]() {
+        g_cache_valid = false; // judge at fresh-file + return-time wall clock
+        return read_state();
+    };
+
+    long long now = now_real_ms();
+    write_state("ready", 38000, now);
+    BridgeState st = stale_read();
+    CHECK(st.kind == STATE_READY && st.port == 38000, "fresh READY stays READY with its port");
+
+    write_state("ready", 38000, now - BRIDGE_STALE_MS - 1000);
+    st = stale_read();
+    CHECK(st.kind == STATE_STALE && st.port == -1, "READY older than window -> STALE, port gone");
+
+    write_state("ready", 38000, now + 60000); // clock jumped back: beacon is "from the future"
+    st = stale_read();
+    CHECK(st.kind == STATE_READY && st.port == 38000, "future updatedAt -> fresh, not fake death");
+
+    write_state("ready", 38000, 0); // pre-heartbeat file (upgrade window): keep trusting
+    st = stale_read();
+    CHECK(st.kind == STATE_READY && st.port == 38000, "updatedAt=0 (no beacon) -> READY kept");
+
+    write_state("off", -1, now - BRIDGE_STALE_MS - 1000);
+    st = stale_read();
+    CHECK(st.kind == STATE_OFF, "old updatedAt does NOT turn OFF into STALE");
+
+    write_state("ready", 38000, now);
+    st = read_state(); // fresh READY served from the 250ms cache...
+    CHECK(st.kind == STATE_READY, "cached READY is fine while heartbeat is fresh");
+    { // ...and decays to STALE from the SAME cached snapshot once the window passes:
+        // simulate by rewinding the stored beacon past the window without touching the file.
+        pthread_mutex_lock(&g_state_lock);
+        g_cached.updated_ms = now_real_ms() - BRIDGE_STALE_MS - 1;
+        g_cache_valid = true;
+        g_cache_read_ms = now_ms(); // force cache hit
+        pthread_mutex_unlock(&g_state_lock);
+        st = read_state();
+        CHECK(st.kind == STATE_STALE && st.port == -1, "cached READY decays to STALE between reads");
+    }
+
+    // json_long robustness: missing key -> 0 fallback (never crash, never garbage)
+    {
+        const char *no_ts = "{\"state\":\"ready\",\"port\":38000}";
+        CHECK(json_long(no_ts, "updatedAt", 0) == 0, "json_long: missing key -> fallback");
+        const char *with_ts = "{\"updatedAt\":1700000000123,\"state\":\"ready\"}";
+        CHECK(json_long(with_ts, "updatedAt", -1) == 1700000000123LL,
+              "json_long: 13-digit epoch parses exactly");
+        CHECK(json_long(with_ts, "updatedAt", -1) < 0x7FFFFFFFFFFFFFFFLL, "json_long sane range");
+    }
+    remove(state_path);
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

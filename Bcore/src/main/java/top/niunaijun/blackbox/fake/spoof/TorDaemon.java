@@ -39,6 +39,24 @@ final class TorDaemon {
         return BASE_SOCKS_PORT + slot;
     }
 
+    /** Inverse of socksPort — the daemon process derives its liveness-beacon slot from it. */
+    static int slotForPort(int port) {
+        return port - BASE_SOCKS_PORT;
+    }
+
+    /**
+     * Re-issue the start for a slot the manager believes is running (TunnelManager heartbeat
+     * does this when the slot's liveness beacon goes stale = the process died silently).
+     * Harmless when the daemon is actually alive: onStartCommand early-returns on
+     * torStarting; the real point is reviving a dead one (tor's START_NOT_STICKY means the
+     * system will NOT resurrect it — this watchdog is the only revive path).
+     */
+    static void reassure(Context context, int slot, String exitCountry) {
+        if (slot < 0 || slot >= MAX_SLOTS) return;
+        sWanted[slot] = true;
+        issueStart(context, slot, exitCountry);
+    }
+
     /**
      * Idempotent. Non-blocking: tor bootstraps in its own process; callers may proceed.
      *
@@ -50,6 +68,10 @@ final class TorDaemon {
         if (slot < 0 || slot >= MAX_SLOTS) throw new IllegalArgumentException("bad tor slot " + slot);
         if (sWanted[slot]) return;
         sWanted[slot] = true;
+        issueStart(context, slot, exitCountry);
+    }
+
+    private static void issueStart(Context context, int slot, String exitCountry) {
         File baseDir = new File(context.getFilesDir(), "tor" + slot);
         //noinspection ResultOfMethodCallIgnored
         baseDir.mkdirs();
@@ -73,6 +95,13 @@ final class TorDaemon {
     /** Idempotent. Ends that slot's tor process; tor state on disk survives for the next start. */
     static void shutdown(Context context, int slot) {
         if (slot < 0 || slot >= MAX_SLOTS || !sWanted[slot]) return;
+        forceStop(context, slot);
+    }
+
+    /** Stop regardless of what this process believes about the slot — used by the
+     *  heartbeat when a beacon is alive but nobody reserved that slot (lost stop intent). */
+    static void forceStop(Context context, int slot) {
+        if (slot < 0 || slot >= MAX_SLOTS) return;
         sWanted[slot] = false;
         try {
             context.stopService(daemonIntent(context, slot));

@@ -55,9 +55,16 @@ public final class LeakGuardService extends VpnService {
      */
     public static final String ACTION_STOP = "top.niunaijun.blackbox.guard.STOP";
 
+    /** Self-release once ":black"'s liveness beacon has been silent this long AND no virtual
+     *  app process is alive (see Liveness). Past the idle-shutdown window by design: a live
+     *  app keeps containment until it is really gone. */
+    private static final long ORPHAN_RELEASE_MS = 35000L;
+    private static final long WATCHDOG_INTERVAL_MS = 5000L;
+
     private static volatile boolean sRunning;
     private ParcelFileDescriptor mTun;
     private Thread mDrain;
+    private Thread mWatchdog;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private int mConsentRetries;
 
@@ -121,7 +128,16 @@ public final class LeakGuardService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        if (intent == null) {
+            // START_STICKY redelivery after a system-initiated kill: arming without
+            // TunnelManager's knowledge could outlive the funnel it guards — the manager
+            // re-issues a real intent whenever it wants the guard (and the heartbeat
+            // watchdog re-arms within seconds if it is really needed).
+            Log.w(TAG, "sticky redelivery ignored — TunnelManager owns the guard lifecycle");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP.equals(intent.getAction())) {
             Log.i(TAG, "leak guard released");
             sRunning = false;
             mHandler.removeCallbacksAndMessages(null);
@@ -136,12 +152,20 @@ public final class LeakGuardService extends VpnService {
             return START_NOT_STICKY;
         }
         if (sRunning) return START_STICKY;
+        armOrAskConsent();
+        return START_STICKY;
+    }
+
+    /** Consent gate + open(); also the target of the consent retry loop (an intent-less
+     *  onStartCommand is the sticky-restart signal now, so retries must not fabricate one). */
+    private void armOrAskConsent() {
+        if (sRunning) return;
         Intent consent = prepare(this);
         if (consent != null) {
             if (mConsentRetries++ > MAX_CONSENT_RETRIES) {
                 Log.w(TAG, "VPN consent never granted, guard stays off");
                 stopSelf();
-                return START_NOT_STICKY;
+                return;
             }
             consent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
@@ -150,11 +174,10 @@ public final class LeakGuardService extends VpnService {
             } catch (Exception e) {
                 Log.w(TAG, "cannot show consent dialog (background?)", e);
             }
-            mHandler.postDelayed(() -> onStartCommand(null, 0, 0), RETRY_MS);
-            return START_NOT_STICKY;
+            mHandler.postDelayed(this::armOrAskConsent, RETRY_MS);
+            return;
         }
         open();
-        return START_STICKY;
     }
 
     private void open() {
@@ -193,6 +216,45 @@ public final class LeakGuardService extends VpnService {
         Log.i(TAG, "leak guard armed — everything not on the SOCKS funnel is dropped now");
         mDrain = new Thread(this::drain, "LeakGuardDrain");
         mDrain.start();
+        mWatchdog = new Thread(this::watchdog, "LeakGuardWatchdog");
+        mWatchdog.start();
+    }
+
+    /**
+     * Beacon + orphan self-release (see Liveness). Two things it guards against:
+     *  - MIUI kills ":black" (screen off) leaving us armed forever with the tunnel dead:
+     *    once ":black"'s beacon is silent AND every virtual app is gone, we release the VPN
+     *    (a live virtual app keeps us armed — dropping containment while one runs would
+     *    reopen exactly the QUIC/raw-UDP leak this service exists to close).
+     *  - Our own death is covered from the other side: TunnelManager re-arms us when THIS
+     *    beacon goes stale while it still wants the guard (a dead guard = failed OPEN).
+     * The beat and the check share one loop so a wedged beacon writer can't make us look
+     * alive to TunnelManager while we ignore ":black"'s silence.
+     */
+    private void watchdog() {
+        long lastAppHeldLog = 0;
+        while (sRunning) {
+            try {
+                Thread.sleep(WATCHDOG_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                break;
+            }
+            if (!sRunning) break;
+            Liveness.beat(Liveness.GUARD);
+            if (Liveness.ageMs(Liveness.BLACK) > ORPHAN_RELEASE_MS) {
+                if (Liveness.virtualAppsRunning(getPackageName())) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastAppHeldLog > 60000) {
+                        lastAppHeldLog = now;
+                        Log.i(TAG, ":black silent but a virtual app is alive — staying armed (no leak)");
+                    }
+                    continue;
+                }
+                Log.w(TAG, ":black beacon stale and no virtual app alive — self-releasing orphan guard");
+                release(this);
+                break;
+            }
+        }
     }
 
     /** Null sink: read and discard. If the pipe is never drained, buffers fill and stall. */

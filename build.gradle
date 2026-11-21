@@ -6,10 +6,11 @@ alias(libs.plugins.android.application) apply false
 }
 
 ext {
-    compileSdkVersion = 35
+    compileSdkVersion = 37 // compile-time only; runtime targetSdk stays 28 (W^X grandfather)
+    compileSdkMinor = 1  // minor SDK 37.1: Compose 1.13/material3 1.5 compile against it (AGP 9: compileSdkMinor)
     targetSdkVersion = 28 
 
-    minSdk = 21
+    minSdk = 24 // M3 Expressive line (material3 1.5) is minSdk 24; Android <=6 dropped by user decision 2026-11-21
     versionCode = 400
     versionName = "4.0.0"
     xVersion = '1.1.0'

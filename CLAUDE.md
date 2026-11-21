@@ -23,10 +23,23 @@ module `app`. 2026-11-21, user's standing decision: **the UI moves to Jetpack
 Compose + Material 3** ("dynamic, stylish" — dynamic = Material You), screens
 migrating one at a time; until a screen is converted it runs on the
 **Material 3 XML theme** (done app-wide the same day, so both UI layers look
-alike). Compose toolchain: `org.jetbrains.kotlin.plugin.compose` (version =
-Kotlin 2.2.10) + `compose-bom:2025.06.00` + material3 + activity-compose;
-`PhantomTheme` (app `ui/theme/`) applies `dynamicLightColorScheme` on
-Android 12+ / graphite fallback below, and `App.onCreate` calls
+alike). Compose toolchain (bumped 2026-11-21 to the **M3 Expressive** line, user's
+explicit call): `compose-bom:2026.11.01` = material3 **1.5.0** + compose
+1.13.0, Kotlin 2.2.10 + `org.jetbrains.kotlin.plugin.compose`. The bump dragged
+the whole SDK chain: `minSdk 21 → 24` (material3-ripple 1.5 is minSdk 24;
+Android ≤6 dropped by user decision — "android 5'i salla"),
+`compileSdk 35 → 37.1` (AGP 9 sets a MINOR SDK via `compileSdk 37` +
+`compileSdkMinor 1`, and the platform must be installed as
+`platforms;android-37.1`; the bare `compileSdkVersion = "37.1"` string does NOT
+work). compileSdk is compile-time only — **targetSdk stays 28** (the W^X
+grandfather that makes virtual-app exec work). One engine fix came with the
+newer stubs: `Context.FINGERPRINT_SERVICE` no longer exists in the android-37
+stubs — `IFingerprintManagerProxy` now uses the raw `"fingerprint"` service-name
+string. `PhantomTheme` renders through **`MaterialExpressiveTheme`** (public in
+material3 1.5.0; it was `internal` in 1.4.0) with our own colorScheme passed
+through — expressive shape scale (incl. the morphing `largeIncreased` pair the
+FAB now uses) + spring-based `MotionScheme`; colors stay the user's dynamic/
+palette choice either way. `App.onCreate` calls
 `DynamicColors.applyToActivitiesIfAvailable` so the XML screens get the same
 wallpaper palette. Hard gotcha learned: activity-compose bumps androidx.activity
 to 1.10, whose `onNewIntent(Intent)` is NON-nullable — WelcomeActivity was
@@ -62,10 +75,9 @@ also lists the steps the launch is actually running (`launchStepsFor` reads
 `tunnel.json`/`spoof.json` — real profile config, deliberately no fake
 per-line progress) and stays 1.5s past completion so it's readable. Verified
 on the phone: palette switch live on Compose, dark mode across Compose+XML,
-catalog previews, loader selection. **Note:** `compose-bom` is still
-2025.06.00 (Material3 1.3.x) while 1.4.0 + BOM 2025.12.01 are out — the
-M3 Expressive shape/motion language needs that bump (next step, do it as its
-own commit).
+catalog previews, loader selection. The Compose toolchain was then bumped to
+the M3 Expressive line (material3 1.5.0, BOM 2026.11.01) — see the toolchain
+note above for the SDK/minSdk cost that decision carried.
 **Known dropped behavior: drag-to-reorder of grid icons** (TODO: stable
 foundation reorderable API; saved order in prefs still respected). Still XML:
 ListActivity (add apps), FakeManagerActivity (+map), SettingActivity, GMS

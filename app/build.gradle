@@ -8,6 +8,7 @@ android {
 
     namespace 'top.niunaijun.blackboxa'
     compileSdk rootProject.ext.compileSdkVersion
+    compileSdkMinor rootProject.ext.compileSdkMinor
     ndkVersion = "29.0.13846066"
     defaultConfig {
         applicationId "com.mirketbey.phantomsandbox"

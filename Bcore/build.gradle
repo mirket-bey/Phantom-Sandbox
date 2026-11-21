@@ -4,6 +4,7 @@ android {
     namespace 'top.niunaijun.blackbox'
 
     compileSdk rootProject.ext.compileSdkVersion
+    compileSdkMinor rootProject.ext.compileSdkMinor
 
 
     aidlPackagedList "android/app/IServiceConnection.aidl"

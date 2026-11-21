@@ -473,7 +473,9 @@ private fun MainRoute(
             floatingActionButton = {
                 FloatingActionButton(
                         onClick = { activity.openAddAppsPage(currentUserId) },
-                        shape = RoundedCornerShape(18.dp),
+                        // M3 Expressive "large increased" squircle — the FAB's
+                        // corners grow as it presses (expressive shape pair).
+                        shape = MaterialTheme.shapes.largeIncreased,
                 ) {
                     Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_app))
                 }

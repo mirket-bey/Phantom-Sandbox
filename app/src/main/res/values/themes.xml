@@ -56,8 +56,11 @@
         <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
     </style>
 
+    <!-- Cold-start window background follows the M3 background role (and
+         therefore dark mode / wallpaper colors) instead of the legacy
+         static splash drawable — no white/icon flash before Compose draws. -->
     <style name="WelcomeTheme" parent="Theme.AppCompat.Light.NoActionBar">
-        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:windowBackground">?android:attr/colorBackground</item>
     </style>
 
 </resources>

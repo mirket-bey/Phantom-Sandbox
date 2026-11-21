@@ -1,6 +1,5 @@
 package top.niunaijun.blackbox.app;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -8,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.R;
@@ -18,7 +18,13 @@ import android.widget.TextView;
 import android.view.animation.OvershootInterpolator;
 
 
-public class LauncherActivity extends Activity {
+/**
+ * The sandboxed app's launch splash (icon + name) shown while its real
+ * Activity cold-starts. AppCompatActivity so the DayNight LauncherTheme
+ * follows the app's own night-mode preference (AppCompatDelegate), not just
+ * the system toggle — no more white flash when opening a dark app.
+ */
+public class LauncherActivity extends AppCompatActivity {
     public static final String TAG = "SplashScreen";
 
     public static final String KEY_INTENT = "launch_intent";

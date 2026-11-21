@@ -4,6 +4,9 @@
         <item name="android:windowDisablePreview">true</item>
     </style>
 
-    <style name="LauncherTheme" parent="Theme.AppCompat.Light.NoActionBar">
+    <!-- Virtual-app launch splash. DayNight so a dark-mode phone never gets
+         a white flash while the sandboxed app cold-starts (Gecko over Tor can
+         take 30s+). Colors in activity_launcher.xml ride theme attrs. -->
+    <style name="LauncherTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
     </style>
 </resources>

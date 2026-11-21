@@ -275,22 +275,31 @@ private fun DrawScope.drawBars(phase: Float, color: Color, stroke: Float) {
 }
 
 /**
- * Full-viewport dimmed overlay with the chosen loader and (optionally) the
- * steps that are genuinely in flight — e.g. launching a sandboxed app whose
- * profile enables Tor or identity spoofing. The list is static on purpose:
- * it describes what the process-start sequence will do, it does NOT fake a
+ * Full-viewport overlay with the chosen loader and (optionally) the steps
+ * that are genuinely in flight — e.g. launching a sandboxed app whose profile
+ * enables Tor or identity spoofing. The list is static on purpose: it
+ * describes what the process-start sequence will do, it does NOT fake a
  * progress percentage per line.
+ *
+ * The wash follows the ACTIVE theme (light scheme → light wash, dark → dark)
+ * instead of a fixed black dim, because with the proxy activities' preview
+ * window disabled this overlay IS the launch screen — it must never flash a
+ * white page in dark mode.
  */
 @Composable
 fun PhantomLoadingOverlay(steps: List<String> = emptyList(), modifier: Modifier = Modifier) {
     Box(
             modifier =
-                    modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)),
+                    modifier.fillMaxSize()
+                            .background(
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
+                            ),
             contentAlignment = Alignment.Center,
     ) {
         androidx.compose.material3.Surface(
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 3.dp,
         ) {
             Column(
                     horizontalAlignment = Alignment.Start,

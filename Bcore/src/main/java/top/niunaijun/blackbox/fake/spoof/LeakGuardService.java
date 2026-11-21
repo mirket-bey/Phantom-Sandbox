@@ -156,6 +156,26 @@ public final class LeakGuardService extends VpnService {
         return START_STICKY;
     }
 
+    @Override
+    public void onRevoke() {
+        // The system revoked our VPN session: the user toggled it off, or another VpnService
+        // took the one global slot (observed 2026-11-21 with two sandbox identities armed at
+        // once — the second establish() silently closed OUR tun). The default impl leaves the
+        // process alive with a closed tun: our watchdog would keep beating while containment
+        // silently fails OPEN. Die immediately — TunnelManager notices the stale beacon and
+        // re-arms a real session within ~30 s (same stop = process death pattern as ACTION_STOP).
+        Log.e(TAG, "VPN session revoked — self-killing (an armed-but-blind guard is worse than none)");
+        sRunning = false;
+        mHandler.removeCallbacksAndMessages(null);
+        try {
+            if (mTun != null) mTun.close();
+        } catch (Exception ignored) {
+        }
+        mTun = null;
+        stopSelf();
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
     /** Consent gate + open(); also the target of the consent retry loop (an intent-less
      *  onStartCommand is the sticky-restart signal now, so retries must not fabricate one). */
     private void armOrAskConsent() {

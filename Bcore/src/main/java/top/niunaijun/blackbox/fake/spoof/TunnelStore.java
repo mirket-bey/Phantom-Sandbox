@@ -28,7 +28,8 @@ public final class TunnelStore {
         try {
             File file = new File(BEnvironment.getUserDir(userId), "tunnel.json");
             if (!file.isFile()) {
-                return TunnelConfig.defaultConfig();
+                // Ring order: profile file > user-chosen system defaults > built-in default.
+                return TunnelDefaults.get();
             }
             try (InputStream in = new FileInputStream(file)) {
                 byte[] buf = new byte[(int) Math.min(file.length(), 64 * 1024)];
@@ -44,7 +45,7 @@ public final class TunnelStore {
         } catch (Exception e) {
             // Never let a bad settings file kill tunnel startup; behave as if none was set.
             Slog.w(TAG, "tunnel.json missing or corrupt for userId=" + userId + ", using defaults", e);
-            return TunnelConfig.defaultConfig();
+            return TunnelDefaults.get();
         }
     }
 

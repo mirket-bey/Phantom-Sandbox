@@ -7,6 +7,7 @@ import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.util.toast
+import top.niunaijun.blackboxa.view.appearance.AppearanceActivity
 import top.niunaijun.blackboxa.view.gms.GmsManagerActivity
 
 class SettingFragment : PreferenceFragmentCompat() {
@@ -14,6 +15,7 @@ class SettingFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.setting, rootKey)
 
+        initAppearance()
         initGms()
 
         invalidHideState {
@@ -45,6 +47,13 @@ class SettingFragment : PreferenceFragmentCompat() {
         }
 
         initSendLogs()
+    }
+
+    private fun initAppearance() {
+        findPreference<Preference>("appearance")?.setOnPreferenceClickListener {
+            AppearanceActivity.start(requireContext())
+            true
+        }
     }
 
     private fun initGms() {

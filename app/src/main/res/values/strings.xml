@@ -84,4 +84,36 @@
 
     <string name="empty">Empty</string>
     <string name="add_app">Add app</string>
+
+    <!-- Appearance (theme) settings -->
+    <string name="appearance">Appearance</string>
+    <string name="appearance_summary">Dark mode, wallpaper colors, base palette</string>
+    <string name="theme_mode_title">Dark mode</string>
+    <string name="theme_follow_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_colors_title">Colors</string>
+    <string name="theme_dynamic">Wallpaper colors (Material You)</string>
+    <string name="theme_dynamic_desc">Take the color scheme from your wallpaper (Android 12+)</string>
+    <string name="theme_dynamic_unsupported">Requires Android 12 or newer</string>
+    <string name="theme_palette_title">Base palette</string>
+    <string name="theme_restart_hint">Screens that are not rebuilt yet (XML) pick up color changes on next app start; dark mode applies immediately everywhere.</string>
+    <string name="theme_loader_title">Loading animation</string>
+    <string name="theme_loader_desc">Used whenever the sandbox core is busy (launch, install, refresh)</string>
+    <string name="loader_ribbon">Ribbon wave</string>
+    <string name="loader_blob">Morphing blob</string>
+    <string name="loader_orbit">Comet ring</string>
+    <string name="loader_squares">Chasing squares</string>
+    <string name="loader_segments">Sliding dashes</string>
+    <string name="loader_bars">Breathing bars</string>
+    <string name="launch_step_tor">Bringing up the Tor tunnel…</string>
+    <string name="launch_step_proxy">Connecting through your proxy…</string>
+    <string name="launch_step_identity">Applying profile identity…</string>
+    <string name="launch_step_locale">Applying language &amp; region…</string>
+    <string name="launch_step_start">Starting %s…</string>
+    <string name="palette_graphite">Graphite</string>
+    <string name="palette_ocean">Ocean</string>
+    <string name="palette_violet">Violet</string>
+    <string name="palette_forest">Forest</string>
+    <string name="palette_ember">Ember</string>
 </resources>

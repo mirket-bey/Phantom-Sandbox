@@ -67,12 +67,17 @@ class App : Application() {
             super.onCreate()
             AppManager.doOnCreate(mContext)
 
-            // Material You: on Android 12+ every XML screen inherits the
-            // wallpaper-derived color scheme (the M3 theme maps its color
-            // roles to it); below 12 the static graphite scheme stays.
-            // Compose screens apply the same scheme via PhantomTheme.
-            com.google.android.material.color.DynamicColors
-                    .applyToActivitiesIfAvailable(this)
+            // Appearance prefs: night mode (AppCompatDelegate drives the
+            // still-XML screens) and the wallpaper-vs-graphite decision.
+            // DynamicColors registers a lifecycle callback, so whether
+            // wallpaper colors wrap XML activities is fixed at process start;
+            // the Appearance screen notes that the XML side updates on
+            // restart (Compose screens react live via PhantomTheme).
+            top.niunaijun.blackboxa.ui.theme.ThemePrefs.init(this)
+            top.niunaijun.blackboxa.ui.anim.LoaderCatalog.init(this)
+            if (top.niunaijun.blackboxa.ui.theme.ThemePrefs.dynamicEnabledAtStart()) {
+                com.google.android.material.color.DynamicColors.applyToActivitiesIfAvailable(this)
+            }
         } catch (e: Exception) {
             Log.e("App", "Error in onCreate: ${e.message}")
         }

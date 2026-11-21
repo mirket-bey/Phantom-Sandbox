@@ -92,10 +92,15 @@ import com.afollestad.materialdialogs.MaterialDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.fake.spoof.SpoofStore
+import top.niunaijun.blackbox.fake.spoof.TunnelConfig
+import top.niunaijun.blackbox.fake.spoof.TunnelStore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.bean.AppInfo
 import top.niunaijun.blackboxa.data.AppsRepository
+import top.niunaijun.blackboxa.ui.anim.PhantomLoader
+import top.niunaijun.blackboxa.ui.anim.PhantomLoadingOverlay
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.ShortcutUtil
 import top.niunaijun.blackboxa.util.toast
@@ -328,6 +333,19 @@ private fun MainRoute(
     var loadingCount by remember { mutableIntStateOf(0) }
     var overflowOpen by remember { mutableStateOf(false) }
     var remarkDialog by remember { mutableStateOf(false) }
+    // Steps the CURRENT launch is running (empty when idle); drives the overlay text.
+    var launchSteps by remember { mutableStateOf<List<String>>(emptyList()) }
+    var launchDone by remember { mutableStateOf(false) }
+    // The binder launch call returns in milliseconds while the profile setup
+    // (tunnel, identity, locale hooks) keeps running; keep the step list on
+    // screen a beat past completion so it is actually readable.
+    LaunchedEffect(launchDone) {
+        if (launchDone) {
+            kotlinx.coroutines.delay(1500)
+            launchSteps = emptyList()
+            launchDone = false
+        }
+    }
 
     val currentUserId =
             if (pagerState.currentPage < userIds.size) userIds[pagerState.currentPage]
@@ -470,7 +488,8 @@ private fun MainRoute(
                         active = page == pagerState.currentPage,
                         refreshTick = refreshTick,
                         onLoadingStart = { loadingCount++ },
-                        onLoadingEnd = { loadingCount-- },
+                        onLoadingEnd = { loadingCount--; launchDone = true },
+                        onLaunchSteps = { launchSteps = it },
                         onDataChanged = { refreshAll() },
                 )
             }
@@ -498,14 +517,8 @@ private fun MainRoute(
         }
     }
 
-    if (loadingCount > 0) {
-        Box(
-                modifier =
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)),
-                contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator()
-        }
+    if (loadingCount > 0 || launchSteps.isNotEmpty()) {
+        PhantomLoadingOverlay(steps = launchSteps)
     }
 
     if (remarkDialog) {
@@ -543,6 +556,36 @@ private fun MainRoute(
     }
 }
 
+/**
+ * What launching this profile's app will actually do, derived from the same
+ * per-profile files the process-start sequence reads (tunnel.json,
+ * spoof.json). Static list on purpose — no fake per-step progress.
+ */
+private fun launchStepsFor(context: Context, appName: String, userId: Int): List<String> {
+    val steps = mutableListOf<String>()
+    try {
+        when (TunnelStore.get(userId).mode) {
+            TunnelConfig.Mode.TOR -> steps.add(context.getString(R.string.launch_step_tor))
+            TunnelConfig.Mode.CUSTOM_PROXY ->
+                    steps.add(context.getString(R.string.launch_step_proxy))
+            TunnelConfig.Mode.NONE -> Unit
+        }
+    } catch (e: Exception) {
+        Log.e("LaunchSteps", "tunnel mode unreadable: ${e.message}")
+    }
+    try {
+        steps.add(context.getString(R.string.launch_step_identity))
+        val cfg = SpoofStore.get(userId)
+        if (cfg.prefLanguage.isNotEmpty() || cfg.countryId.isNotEmpty()) {
+            steps.add(context.getString(R.string.launch_step_locale))
+        }
+    } catch (e: Exception) {
+        Log.e("LaunchSteps", "spoof config unreadable: ${e.message}")
+    }
+    steps.add(context.getString(R.string.launch_step_start, appName))
+    return steps
+}
+
 /** One profile page: grid of sandboxed apps + per-app bottom sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -553,6 +596,7 @@ private fun AppsPage(
         refreshTick: Int,
         onLoadingStart: () -> Unit,
         onLoadingEnd: () -> Unit,
+        onLaunchSteps: (List<String>) -> Unit,
         onDataChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -611,7 +655,7 @@ private fun AppsPage(
     when {
         list == null ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    PhantomLoader(size = 56.dp)
                 }
         list.isEmpty() ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -633,6 +677,7 @@ private fun AppsPage(
                         AppCell(
                                 app = app,
                                 onClick = {
+                                    onLaunchSteps(launchStepsFor(context, app.name, userId))
                                     onLoadingStart()
                                     scope.launch(Dispatchers.IO) {
                                         repo.launchApk(app.packageName, userId, launchLive)

@@ -38,13 +38,45 @@ animated page dots, remark via `AlertDialog`, overflow menu identical), data
 straight through `AppsRepository` (the old AppsViewModel was a thin wrapper —
 deleted along with AppsFragment/AppsAdapter/AppsTouchCallBack/ViewPagerAdapter).
 `TopAppBar` uses primary-container colors to match the XML toolbars/status bar.
+
+**Theme + appearance system (2026-11-21, same day):** the light-only assumption
+is gone. `ThemePrefs` (`ui/theme/`) persists three choices — night mode
+(follow system / light / dark), wallpaper-vs-static colors, base palette — and
+exposes each as Compose snapshot state, so `PhantomTheme` recomposes the whole
+app the instant a choice changes; `AppCompatDelegate.setDefaultNightMode`
+carries the same decision to the still-XML screens (which is why their
+`values-night/` counterparts now exist: `values-night/themes.xml` uses
+`Theme.Material3.Dark.NoActionBar` and `values-night/colors.xml` mirrors
+`ThemePrefs`' graphite DARK scheme — keep those three in sync). `SchemePalette`
+catalog = graphite (the XML mirror), ocean, violet, forest, ember, each with
+light + dark variants. DynamicColors is only registered at process start when
+the preference says so, so the wallpaper-vs-static switch needs a restart for
+**XML** screens (the on-screen hint says this); Compose reacts live. Two new
+screens: `view/appearance/AppearanceActivity` (reached from Settings →
+Appearance, the first preference) and `LoaderCatalogActivity`. `Loaders`
+(`ui/anim/`) replaces every `CircularProgressIndicator`: six Canvas loaders
+(ribbon wave, morphing blob, comet ring, chasing squares, sliding dashes,
+breathing bars) driven by a single 0..1 phase, picked via `LoaderCatalog`
+prefs + catalog screen (live previews, adaptive 150dp grid). `PhantomLoadingOverlay`
+also lists the steps the launch is actually running (`launchStepsFor` reads
+`tunnel.json`/`spoof.json` — real profile config, deliberately no fake
+per-line progress) and stays 1.5s past completion so it's readable. Verified
+on the phone: palette switch live on Compose, dark mode across Compose+XML,
+catalog previews, loader selection. **Note:** `compose-bom` is still
+2025.06.00 (Material3 1.3.x) while 1.4.0 + BOM 2025.12.01 are out — the
+M3 Expressive shape/motion language needs that bump (next step, do it as its
+own commit).
 **Known dropped behavior: drag-to-reorder of grid icons** (TODO: stable
 foundation reorderable API; saved order in prefs still respected). Still XML:
 ListActivity (add apps), FakeManagerActivity (+map), SettingActivity, GMS
 manager, and the afollestad MaterialDialogs (storage-permission gate on main).
-Device status of this step: build+install+visual verified (grid/dots/FAB/
-dynamic colors); long-press sheet, tap-launch and page swipe NOT yet re-tested
-on the phone (session ended with device unplugged).
+Device status of this step: FULLY VERIFIED on the phone 2026-11-21 —
+long-press → bottom sheet → Stop confirm → toast, tap-launch (GPSTest reached
+foreground), pager swipe both ways (spare page correctly titled "User 1"),
+remark dialog pre-fill, overflow entries, FAB → ListActivity. One scare:
+the grid momentarily dropped the stopped app's icon right after Stop —
+recovered on next resume (the known transient `:black` binder query, pre-dates
+Compose; NOT a grid bug).
 
 **Hard product boundary, never relax this:** region/country selection is a
 privacy/testing feature (per-profile SIM, time zone, language, fake location).

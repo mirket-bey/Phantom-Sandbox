@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark counterparts of the graphite M3 roles in values/colors.xml.
+     Mirrors ThemePrefs' graphite dark scheme — keep the two in sync.
+     Only loaded when the app runs in night mode (Appearance screen). -->
+<resources>
+    <color name="primary">#C3C6C6</color>
+    <color name="primary_dark">#C3C6C6</color>
+    <color name="primary_light">#C3C6C6</color>
+    <color name="accent">#000000</color>
+    <color name="primary_text">#E4E2E2</color>
+    <color name="secondary_text">#A3A7A7</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <color name="m3_primary">#C3C6C6</color>
+    <color name="m3_on_primary">#2D3131</color>
+    <color name="m3_primary_container">#464848</color>
+    <color name="m3_on_primary_container">#DFE3E3</color>
+    <color name="m3_secondary">#C0C7C7</color>
+    <color name="m3_on_secondary">#2A3131</color>
+    <color name="m3_secondary_container">#424848</color>
+    <color name="m3_on_secondary_container">#D8E3E3</color>
+    <color name="m3_tertiary">#BEC6DC</color>
+    <color name="m3_on_tertiary">#283041</color>
+    <color name="m3_tertiary_container">#3E4758</color>
+    <color name="m3_on_tertiary_container">#DAE2F9</color>
+    <color name="m3_error">#FFB4AB</color>
+    <color name="m3_on_error">#690005</color>
+    <color name="m3_error_container">#93000A</color>
+    <color name="m3_on_error_container">#FFDAD6</color>
+    <color name="m3_background">#1B1C1C</color>
+    <color name="m3_on_background">#E4E2E2</color>
+    <color name="m3_surface">#1B1C1C</color>
+    <color name="m3_on_surface">#E4E2E2</color>
+    <color name="m3_surface_variant">#434747</color>
+    <color name="m3_on_surface_variant">#C3C7C7</color>
+    <color name="m3_outline">#8D9191</color>
+    <color name="m3_outline_variant">#434747</color>
+    <color name="m3_surface_container_lowest">#161717</color>
+    <color name="m3_surface_container_low">#1F2121</color>
+    <color name="m3_surface_container">#272929</color>
+    <color name="m3_surface_container_high">#323434</color>
+    <color name="m3_surface_container_highest">#3D3F3F</color>
+</resources>

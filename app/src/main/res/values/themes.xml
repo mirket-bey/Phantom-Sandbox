@@ -41,8 +41,15 @@
         <item name="colorSurfaceContainerHighest">@color/m3_surface_container_highest</item>
 
         <!-- ?attr so DynamicColors (wallpaper scheme, Android 12+) drives the
-             bar too; falls back to the graphite role below 12. -->
-        <item name="android:statusBarColor" tools:targetApi="l">?attr/colorPrimary</item>
+             bar too; falls back to the graphite role below 12.
+             primaryContainer (not primary): primary is the accent/text role and
+             is intentionally BRIGHT in the dark scheme — using it made the
+             status bar a light strip over a dark app. Containers are tonal:
+             calm light in day, calm dark at night, and they match the toolbar
+             and Compose top bars, which now use the same role. -->
+        <item name="android:statusBarColor" tools:targetApi="l">?attr/colorPrimaryContainer</item>
+        <!-- container is light in the light scheme -> dark icons -->
+        <item name="android:windowLightStatusBar" tools:targetApi="m">true</item>
 
         <item name="actionMenuTextColor">@color/primary_text</item>
 
@@ -50,8 +57,8 @@
     </style>
 
     <style name="ToolBarColorStyle" parent="ThemeOverlay.AppCompat.ActionBar">
-        <item name="actionMenuTextColor">?attr/colorOnPrimary</item>
-        <item name="colorControlNormal">?attr/colorOnPrimary</item>
+        <item name="actionMenuTextColor">?attr/colorOnPrimaryContainer</item>
+        <item name="colorControlNormal">?attr/colorOnPrimaryContainer</item>
 
         <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
     </style>

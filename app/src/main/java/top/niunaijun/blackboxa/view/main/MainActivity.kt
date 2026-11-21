@@ -104,6 +104,7 @@ import top.niunaijun.blackboxa.bean.AppInfo
 import top.niunaijun.blackboxa.data.AppsRepository
 import top.niunaijun.blackboxa.ui.anim.PhantomLoader
 import top.niunaijun.blackboxa.ui.anim.PhantomLoadingOverlay
+import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.ShortcutUtil
 import top.niunaijun.blackboxa.util.toast
@@ -385,17 +386,26 @@ private fun MainRoute(
         }
     }
 
+    PhantomStatusBar(MaterialTheme.colorScheme.primaryContainer)
     Scaffold(
             topBar = {
                 TopAppBar(
-                        // Keep the brand look of the XML toolbars (colored bar,
-                        // light content) so this screen matches the status bar
-                        // and the screens that are still XML.
+                        // primaryContainer, NOT primary: in the dark scheme
+                        // primary is the bright accent meant for text/icons on
+                        // dark surfaces — as a bar background it glares. The
+                        // container roles are tonal by design (light in light,
+                        // dark in dark). XML toolbars + the status bar use the
+                        // same role, so the top band reads as one surface.
                         colors =
                                 TopAppBarDefaults.topAppBarColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                                        containerColor =
+                                                MaterialTheme.colorScheme.primaryContainer,
+                                        titleContentColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                        navigationIconContentColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                        actionIconContentColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
                                 ),
                         title = {
                             Column(
@@ -415,8 +425,14 @@ private fun MainRoute(
                                 Text(
                                         remark,
                                         style = MaterialTheme.typography.bodySmall,
+                                        // was onPrimary: in container-toned headers that
+                                        // is the dark accent meant for solid fills —
+                                        // near-invisible here. Subtitle = container text
+                                        // at reduced weight of presence.
                                         color =
-                                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
+                                                MaterialTheme.colorScheme.onPrimaryContainer.copy(
+                                                        alpha = 0.75f
+                                                ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                 )

@@ -35,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import top.niunaijun.blackbox.fake.spoof.TunnelDefaults
 import top.niunaijun.blackbox.fake.spoof.TunnelStore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
+import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
@@ -97,9 +99,20 @@ class ProfileSettingsActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Shell(title: String, onBack: () -> Unit, content: @Composable (Modifier) -> Unit) {
+    PhantomStatusBar(MaterialTheme.colorScheme.primaryContainer)
     Scaffold(
             topBar = {
                 TopAppBar(
+                        // Same top band as the rest of the app (see MainActivity).
+                        colors =
+                                TopAppBarDefaults.topAppBarColors(
+                                        containerColor =
+                                                MaterialTheme.colorScheme.primaryContainer,
+                                        titleContentColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                        navigationIconContentColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                         title = { Text(title) },
                         navigationIcon = {
                             IconButton(onClick = onBack) {
@@ -138,8 +151,7 @@ private fun ProfileScreen(userId: Int, onBack: () -> Unit) {
     }
     var remarkDialog by remember { mutableStateOf(false) }
 
-    Shell(title = stringResource(R.string.profile_settings), onBack = onBack) {
-        SettingRow(stringResource(R.string.userRemark), remark) { remarkDialog = true }
+    Shell(title = stringResource(R.string.profile_settings), onBack = onBack) {        SettingRow(stringResource(R.string.userRemark), remark) { remarkDialog = true }
         SettingRow(
                 stringResource(R.string.tunnel_mode),
                 stringResource(R.string.profile_tunnel_desc),

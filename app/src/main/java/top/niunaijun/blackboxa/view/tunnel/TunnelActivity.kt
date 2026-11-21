@@ -27,6 +27,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
 import top.niunaijun.blackbox.fake.spoof.TunnelStore
 import top.niunaijun.blackboxa.R
+import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.toast
 
@@ -89,9 +91,21 @@ private fun TunnelScreen(userId: Int, onBack: () -> Unit, onSaved: () -> Unit) {
     var url by remember { mutableStateOf(initial.customProxyUrl) }
     var urlError by remember { mutableStateOf<String?>(null) }
 
+    PhantomStatusBar(MaterialTheme.colorScheme.primaryContainer)
     Scaffold(
             topBar = {
                 TopAppBar(
+                        // Match the app-wide top band (primaryContainer) so the
+                        // status bar (same color via the theme) is seamless.
+                        colors =
+                                TopAppBarDefaults.topAppBarColors(
+                                        containerColor =
+                                                MaterialTheme.colorScheme.primaryContainer,
+                                        titleContentColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                        navigationIconContentColor =
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                         title = { Text(stringResource(R.string.tunnel_mode)) },
                         navigationIcon = {
                             IconButton(onClick = onBack) {

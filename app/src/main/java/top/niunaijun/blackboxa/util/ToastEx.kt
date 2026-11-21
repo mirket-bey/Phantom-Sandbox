@@ -14,6 +14,10 @@ fun Context.toast(msg:String){
     toastImpl?.show()
 }
 
+fun Context.toast(@StringRes msgID:Int){
+    toast(getString(msgID))
+}
+
 fun toast(msg: String){
     App.getContext().toast(msg)
 }

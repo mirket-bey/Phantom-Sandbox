@@ -50,6 +50,9 @@
         <activity
             android:name=".view.tunnel.TunnelActivity"
             android:exported="false" />
+        <activity
+            android:name=".view.profile.ProfileSettingsActivity"
+            android:exported="false" />
 
         <activity
             android:name=".view.main.ShortcutActivity"

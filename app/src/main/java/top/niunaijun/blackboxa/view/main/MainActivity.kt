@@ -53,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -91,7 +92,9 @@ import androidx.lifecycle.Observer
 import com.afollestad.materialdialogs.MaterialDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.fake.frameworks.BLocationManager
 import top.niunaijun.blackbox.fake.spoof.SpoofStore
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
 import top.niunaijun.blackbox.fake.spoof.TunnelStore
@@ -106,6 +109,7 @@ import top.niunaijun.blackboxa.util.ShortcutUtil
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
 import top.niunaijun.blackboxa.view.list.ListActivity
+import top.niunaijun.blackboxa.view.profile.ProfileSettingsActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
 import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
 
@@ -332,7 +336,6 @@ private fun MainRoute(
     var refreshTick by remember { mutableIntStateOf(0) }
     var loadingCount by remember { mutableIntStateOf(0) }
     var overflowOpen by remember { mutableStateOf(false) }
-    var remarkDialog by remember { mutableStateOf(false) }
     // Steps the CURRENT launch is running (empty when idle); drives the overlay text.
     var launchSteps by remember { mutableStateOf<List<String>>(emptyList()) }
     var launchDone by remember { mutableStateOf(false) }
@@ -395,7 +398,15 @@ private fun MainRoute(
                                         actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
                                 ),
                         title = {
-                            Column(modifier = Modifier.clickable { remarkDialog = true }) {
+                            Column(
+                                    modifier =
+                                            Modifier.clickable {
+                                                ProfileSettingsActivity.start(
+                                                        context,
+                                                        currentUserId,
+                                                )
+                                            }
+                            ) {
                                 Text(
                                         stringResource(R.string.app_name),
                                         maxLines = 1,
@@ -425,6 +436,18 @@ private fun MainRoute(
                                             onClick = {
                                                 overflowOpen = false
                                                 SettingActivity.start(context)
+                                            },
+                                    )
+                                    DropdownMenuItem(
+                                            text = {
+                                                Text(stringResource(R.string.defaults_settings))
+                                            },
+                                            onClick = {
+                                                overflowOpen = false
+                                                ProfileSettingsActivity.start(
+                                                        context,
+                                                        ProfileSettingsActivity.DEFAULTS_USER,
+                                                )
                                             },
                                     )
                                     DropdownMenuItem(
@@ -523,39 +546,6 @@ private fun MainRoute(
         PhantomLoadingOverlay(steps = launchSteps)
     }
 
-    if (remarkDialog) {
-        var text by remember(remark) { mutableStateOf(remark) }
-        AlertDialog(
-                onDismissRequest = { remarkDialog = false },
-                title = { Text(stringResource(R.string.userRemark)) },
-                text = {
-                    OutlinedTextField(
-                            value = text,
-                            onValueChange = { text = it },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                            onClick = {
-                                AppManager.mRemarkSharedPreferences.edit {
-                                        putString("Remark$currentUserId", text)
-                                }
-                                remark = text
-                                remarkDialog = false
-                            }
-                    ) {
-                        Text(stringResource(R.string.done))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { remarkDialog = false }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                },
-        )
-    }
 }
 
 /**
@@ -563,7 +553,12 @@ private fun MainRoute(
  * per-profile files the process-start sequence reads (tunnel.json,
  * spoof.json). Static list on purpose — no fake per-step progress.
  */
-private fun launchStepsFor(context: Context, appName: String, userId: Int): List<String> {
+private suspend fun launchStepsFor(
+        context: Context,
+        appName: String,
+        userId: Int,
+        packageName: String,
+): List<String> {
     val steps = mutableListOf<String>()
     try {
         when (TunnelStore.get(userId).mode) {
@@ -583,6 +578,18 @@ private fun launchStepsFor(context: Context, appName: String, userId: Int): List
         }
     } catch (e: Exception) {
         Log.e("LaunchSteps", "spoof config unreadable: ${e.message}")
+    }
+    // Per-app fake location (the ring's inner tier): pattern != CLOSE means the
+    // process-start will install a location provider for this package.
+    try {
+        val pattern = withContext(Dispatchers.IO) {
+            BLocationManager.get().getPattern(userId, packageName)
+        }
+        if (pattern != BLocationManager.CLOSE_MODE) {
+            steps.add(context.getString(R.string.step_location))
+        }
+    } catch (e: Exception) {
+        Log.e("LaunchSteps", "location pattern unreadable: ${e.message}")
     }
     steps.add(context.getString(R.string.launch_step_start, appName))
     return steps
@@ -609,6 +616,7 @@ private fun AppsPage(
     var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
     var menuApp by remember { mutableStateOf<AppInfo?>(null) }
     var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
+    var fakeLocApp by remember { mutableStateOf<AppInfo?>(null) }
 
     val appsLive = remember { MutableLiveData<List<AppInfo>>() }
     ObserveLiveData(activity, appsLive) { list -> apps = list ?: emptyList() }
@@ -679,9 +687,16 @@ private fun AppsPage(
                         AppCell(
                                 app = app,
                                 onClick = {
-                                    onLaunchSteps(launchStepsFor(context, app.name, userId))
                                     onLoadingStart()
                                     scope.launch(Dispatchers.IO) {
+                                        val steps =
+                                                launchStepsFor(
+                                                        context,
+                                                        app.name,
+                                                        userId,
+                                                        app.packageName,
+                                                )
+                                        withContext(Dispatchers.Main) { onLaunchSteps(steps) }
                                         repo.launchApk(app.packageName, userId, launchLive)
                                     }
                                 },
@@ -705,6 +720,10 @@ private fun AppsPage(
                 menuApp = null
                 confirm = ConfirmAction.Clear(app)
             }
+            SheetAction(R.string.fake_location) {
+                menuApp = null
+                fakeLocApp = app
+            }
             SheetAction(R.string.app_shortcut) {
                 menuApp = null
                 try {
@@ -723,6 +742,58 @@ private fun AppsPage(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (fakeLocApp != null) {
+        val app = fakeLocApp!!
+        // App tier of the settings ring: this (userId, package) pattern is what
+        // the engine installs the location provider from at process start.
+        // "On" = follow the profile's chosen region.
+        var pattern by remember(app) { mutableStateOf<Int?>(null) }
+        LaunchedEffect(app) {
+            pattern = withContext(Dispatchers.IO) {
+                BLocationManager.get().getPattern(userId, app.packageName)
+            }
+        }
+        val current = pattern
+        AlertDialog(
+                onDismissRequest = { fakeLocApp = null },
+                title = { Text(context.getString(R.string.fake_location_for_app, app.name)) },
+                text = {
+                    Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                                stringResource(R.string.profile_tunnel_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                                checked = current != null && current != BLocationManager.CLOSE_MODE,
+                                enabled = current != null,
+                                onCheckedChange = { on ->
+                                    scope.launch(Dispatchers.IO) {
+                                        BLocationManager.get()
+                                                .setPattern(
+                                                        userId,
+                                                        app.packageName,
+                                                        if (on) BLocationManager.DEFAULT_MODE
+                                                        else BLocationManager.CLOSE_MODE,
+                                                )
+                                    }
+                                    context.toast(R.string.restart_module)
+                                    fakeLocApp = null
+                                },
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { fakeLocApp = null }) {
+                        Text(stringResource(R.string.done))
+                    }
+                },
+        )
     }
 
     val action = confirm

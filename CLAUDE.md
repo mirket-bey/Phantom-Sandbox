@@ -79,10 +79,26 @@ catalog previews, loader selection. The Compose toolchain was then bumped to
 the M3 Expressive line (material3 1.5.0, BOM 2026.11.01) — see the toolchain
 note above for the SDK/minSdk cost that decision carried.
 **Known dropped behavior: drag-to-reorder of grid icons** (TODO: stable
-foundation reorderable API; saved order in prefs still respected). Still XML:
-ListActivity (add apps), FakeManagerActivity (+map), SettingActivity, GMS
-manager, and the afollestad MaterialDialogs (storage-permission gate on main).
-Device status of this step: FULLY VERIFIED on the phone 2026-11-21 —
+foundation reorderable API; saved order in prefs still respected). **2026-11-22:
+the last XML screens are now Compose too** — `ListActivity` (app picker: search
+top-bar swap, LazyColumn, `AppIcon` via `icon.toBitmap().asImageBitmap()`),
+`FakeManagerActivity` (same picker pattern + long-press = disable-location
+`AlertDialog`; the map `FollowMyLocationOverlay` became a `ComponentActivity`
+hosting osmdroid `MapView` in `AndroidView` with lifecycle-aware onPause/onResume),
+`GmsManagerActivity` and `SettingActivity` (was PreferenceFragmentCompat — now a
+plain Compose list on the shared chrome; `R.xml.setting` deleted). All reuse a
+new `ui/CommonUi.kt`: `PhantomScaffold` (tonal TopAppBar + status-bar fuse,
+optional built-in scroll column), `SectionHeader`, `SettingRow`, `SwitchRow`,
+`AppIcon`, and `ObserveLiveData` (LiveData→Compose bridge via DisposableEffect).
+GMS screen had a real bug fixed: it never called `viewModel.getInstalledUser()`
+(list stayed empty) — added `LaunchedEffect(Unit)`. Housekeeping in the same
+pass: dead XML fully deleted — 16 orphan layouts (everything except
+`view_float_rocker`), `view/base/BaseActivity.kt` + `LoadingActivity.kt`, the
+four adapters + `SettingFragment`. Remaining afollestad MaterialDialogs: the
+storage-permission gate and the remark/shortcut dialogs on main.
+Device status of this migration: compiles + packages clean (assembleDebug
+green), NOT yet re-verified on the phone.
+Home-screen step's device status: FULLY VERIFIED on the phone 2026-11-21 —
 long-press → bottom sheet → Stop confirm → toast, tap-launch (GPSTest reached
 foreground), pager swipe both ways (spare page correctly titled "User 1"),
 remark dialog pre-fill, overflow entries, FAB → ListActivity. One scare:

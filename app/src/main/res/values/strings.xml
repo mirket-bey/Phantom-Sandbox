@@ -106,6 +106,11 @@
     <string name="loader_segments">Sliding dashes</string>
     <string name="loader_bars">Breathing bars</string>
     <string name="search">Search</string>
+    <string name="running_apps">Running apps</string>
+    <string name="no_running_apps">No apps are running</string>
+    <string name="stop_all">Stop all</string>
+    <string name="all_apps_stopped">All running apps stopped</string>
+    <string name="max_apps_running">You can run at most 2 apps at the same time — stop one from the "Running apps" menu first</string>
     <string name="no_apps">No apps found</string>
 
     <!-- Ring-style scoped settings: app > profile > system defaults -->

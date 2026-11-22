@@ -17,6 +17,7 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -350,16 +352,35 @@ private fun MainRoute(
     var overflowOpen by remember { mutableStateOf(false) }
     // Steps the CURRENT launch is running (empty when idle); drives the overlay text.
     var launchSteps by remember { mutableStateOf<List<String>>(emptyList()) }
+    var launchTitle by remember { mutableStateOf("") }
     var launchDone by remember { mutableStateOf(false) }
+    var runningSheetOpen by remember { mutableStateOf(false) }
     // The binder launch call returns in milliseconds while the profile setup
-    // (tunnel, identity, locale hooks) keeps running; keep the step list on
-    // screen a beat past completion so it is actually readable.
+    // (tunnel, identity, locale hooks) keeps running, and the virtual app's
+    // own window may take 30s+ (Gecko over Tor). With the icon splash switched
+    // off (ClientConfiguration), this overlay IS the launch screen: it stays
+    // until the launched app actually covers the home screen (ON_STOP below),
+    // with a 60s safety timeout so a launch that never opens can't trap it.
     LaunchedEffect(launchDone) {
         if (launchDone) {
-            kotlinx.coroutines.delay(1500)
+            kotlinx.coroutines.delay(60_000)
             launchSteps = emptyList()
+            launchTitle = ""
             launchDone = false
         }
+    }
+    DisposableEffect(Unit) {
+        val coverObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && launchSteps.isNotEmpty()) {
+                // Something fully covered us — the app opened (or the user left
+                // the host); either way the launch screen has served its purpose.
+                launchSteps = emptyList()
+                launchTitle = ""
+                launchDone = false
+            }
+        }
+        activity.lifecycle.addObserver(coverObserver)
+        onDispose { activity.lifecycle.removeObserver(coverObserver) }
     }
 
     val currentUserId =
@@ -459,6 +480,13 @@ private fun MainRoute(
                                         onDismissRequest = { overflowOpen = false },
                                 ) {
                                     DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.running_apps)) },
+                                            onClick = {
+                                                overflowOpen = false
+                                                runningSheetOpen = true
+                                            },
+                                    )
+                                    DropdownMenuItem(
                                             text = { Text(stringResource(R.string.setting)) },
                                             onClick = {
                                                 overflowOpen = false
@@ -540,8 +568,26 @@ private fun MainRoute(
                         active = page == pagerState.currentPage,
                         refreshTick = refreshTick,
                         onLoadingStart = { loadingCount++ },
-                        onLoadingEnd = { loadingCount--; launchDone = true },
-                        onLaunchSteps = { launchSteps = it },
+                        onLoadingEnd = { failed ->
+                            loadingCount--
+                            if (failed) {
+                                // Launch failed outright (no launch intent / permission
+                                // gate) — drop the launch screen immediately instead of
+                                // waiting out the timeout.
+                                launchSteps = emptyList()
+                                launchTitle = ""
+                                launchDone = false
+                            } else {
+                                launchDone = true
+                            }
+                        },
+                        onLaunchSteps = { steps, title ->
+                            // Restart the safety timer for THIS launch (a stale
+                            // launchDone from a previous one must not cut it short).
+                            launchDone = false
+                            launchSteps = steps
+                            launchTitle = title
+                        },
                         onDataChanged = { refreshAll() },
                 )
             }
@@ -570,10 +616,210 @@ private fun MainRoute(
     }
 
     if (loadingCount > 0 || launchSteps.isNotEmpty()) {
-        PhantomLoadingOverlay(steps = launchSteps)
+        PhantomLoadingOverlay(steps = launchSteps, title = launchTitle)
     }
 
+    if (runningSheetOpen) {
+        RunningAppsSheet(
+                userIds = userIds.toList(),
+                onDismiss = { runningSheetOpen = false },
+                onChanged = { refreshAll() },
+        )
+    }
 }
+
+/**
+ * Cross-profile "what is running right now" sheet — one row per live virtual
+ * app ("User N" + app label), each individually stoppable, plus stop-all.
+ * Engine-process records are only ever created for virtual apps, so a live
+ * process for an installed package == that app is running in that profile.
+ */
+private data class RunningRow(val userId: Int, val packageName: String, val label: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RunningAppsSheet(
+        userIds: List<Int>,
+        onDismiss: () -> Unit,
+        onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // null = querying; engine+binder calls are not instant.
+    var rows by remember { mutableStateOf<List<RunningRow>?>(null) }
+
+    suspend fun query(): List<RunningRow> =
+            withContext(Dispatchers.IO) {
+                val out = mutableListOf<RunningRow>()
+                // Virtual-PM-backed labels (same accessor the grid labels use —
+                // virtual apps are unknown to the real PackageManager).
+                val pm = BlackBoxCore.getPackageManager()
+                for (u in userIds) {
+                    val installed =
+                            try {
+                                BlackBoxCore.get().getInstalledApplications(0, u)
+                            } catch (e: Exception) {
+                                continue
+                            }
+                    for (info in installed) {
+                        if (!isVirtualAppRunning(info.packageName, u)) continue
+                        val label =
+                                try {
+                                    pm.getApplicationLabel(info).toString()
+                                } catch (e: Exception) {
+                                    info.packageName
+                                }
+                        out.add(RunningRow(u, info.packageName, label))
+                    }
+                }
+                out
+            }
+
+    LaunchedEffect(Unit) { rows = query() }
+
+    fun stop(row: RunningRow) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                BlackBoxCore.get().stopPackage(row.packageName, row.userId)
+                withContext(Dispatchers.Main) {
+                    context.toast(context.getString(R.string.is_stop, row.label))
+                }
+            } catch (e: Exception) {
+                Log.e("RunningApps", "stopPackage ${row.packageName}@${row.userId}: ${e.message}")
+            }
+            withContext(Dispatchers.Main) {
+                rows = rows?.filterNot { it === row }
+                onChanged()
+            }
+        }
+    }
+
+    ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(),
+    ) {
+        Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                    stringResource(R.string.running_apps),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+            )
+            if (!rows.isNullOrEmpty()) {
+                TextButton(
+                        onClick = {
+                            val all = rows.orEmpty()
+                            scope.launch(Dispatchers.IO) {
+                                all.forEach { row ->
+                                    try {
+                                        BlackBoxCore.get()
+                                                .stopPackage(row.packageName, row.userId)
+                                    } catch (e: Exception) {
+                                        Log.e(
+                                                "RunningApps",
+                                                "stop-all ${row.packageName}@${row.userId}: ${e.message}",
+                                        )
+                                    }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    rows = emptyList()
+                                    onChanged()
+                                    context.toast(R.string.all_apps_stopped)
+                                }
+                            }
+                        }
+                ) {
+                    Text(stringResource(R.string.stop_all))
+                }
+            }
+        }
+        when (val current = rows) {
+            null ->
+                    Box(
+                            Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center,
+                    ) {
+                        PhantomLoader(size = 40.dp)
+                    }
+            emptyList<RunningRow>() ->
+                    Text(
+                            stringResource(R.string.no_running_apps),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
+                    )
+            else ->
+                    current.forEach { row ->
+                        val profileLabel =
+                                AppManager.mRemarkSharedPreferences.getString(
+                                        "Remark${row.userId}",
+                                        null,
+                                ) ?: "User ${row.userId}"
+                        Row(
+                                modifier =
+                                        Modifier.fillMaxWidth()
+                                                .clickable { stop(row) }
+                                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(row.label, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                        profileLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { stop(row) }) {
+                                Icon(
+                                        Icons.Default.Close,
+                                        contentDescription =
+                                                stringResource(R.string.app_stop),
+                                )
+                            }
+                        }
+                    }
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+/** User cap: how many virtual apps may be alive at the same time (2026-11-22). */
+private const val MAX_CONCURRENT_APPS = 2
+
+/** Live virtual apps summed over every profile; stops early at the cap. */
+private fun countRunningVirtualApps(): Int {
+    var count = 0
+    for (u in loadUserIds()) {
+        val installed =
+                try {
+                    BlackBoxCore.get().getInstalledApplications(0, u)
+                } catch (e: Exception) {
+                    continue
+                }
+        for (info in installed) {
+            if (isVirtualAppRunning(info.packageName, u)) {
+                count++
+                if (count >= MAX_CONCURRENT_APPS) return count
+            }
+        }
+    }
+    return count
+}
+
+/** True when the engine has a live process for (package, profile). */
+private fun isVirtualAppRunning(packageName: String, userId: Int): Boolean =
+        try {
+            BlackBoxCore.getBActivityManager()
+                    .getRunningAppProcesses(packageName, userId)
+                    ?.mAppProcessInfoList
+                    ?.isNotEmpty() == true
+        } catch (e: Exception) {
+            // Services not up yet / binder hiccup — treat as not running.
+            false
+        }
 
 /**
  * What launching this profile's app will actually do, derived from the same
@@ -631,8 +877,8 @@ private fun AppsPage(
         active: Boolean,
         refreshTick: Int,
         onLoadingStart: () -> Unit,
-        onLoadingEnd: () -> Unit,
-        onLaunchSteps: (List<String>) -> Unit,
+        onLoadingEnd: (failed: Boolean) -> Unit,
+        onLaunchSteps: (steps: List<String>, title: String) -> Unit,
         onDataChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -644,6 +890,20 @@ private fun AppsPage(
     var menuApp by remember { mutableStateOf<AppInfo?>(null) }
     var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
     var fakeLocApp by remember { mutableStateOf<AppInfo?>(null) }
+    // Packages of THIS profile with at least one live engine process — the
+    // green dot on the grid cell. Recomputed whenever the app list is reloaded
+    // (page entry, resume, refreshTick), so returning from an app updates it.
+    var running by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(apps, userId, refreshTick) {
+        val list = apps.orEmpty()
+        running =
+                withContext(Dispatchers.IO) {
+                    list.filter { isVirtualAppRunning(it.packageName, userId) }
+                            .map { it.packageName }
+                            .toSet()
+                }
+    }
 
     val appsLive = remember { MutableLiveData<List<AppInfo>>() }
     ObserveLiveData(activity, appsLive) { list -> apps = list ?: emptyList() }
@@ -653,7 +913,7 @@ private fun AppsPage(
     ObserveLiveData(activity, resultLive) { msg ->
         if (!msg.isNullOrEmpty()) {
             resultLive.value = ""
-            onLoadingEnd()
+            onLoadingEnd(false)
             context.toast(msg)
             scope.launch(Dispatchers.IO) { repo.getVmInstallList(userId, appsLive) }
             onDataChanged()
@@ -662,7 +922,7 @@ private fun AppsPage(
     ObserveLiveData(activity, launchLive) { ok ->
         if (ok != null) {
             launchLive.value = null
-            onLoadingEnd()
+            onLoadingEnd(!ok)
             if (!ok) toast(R.string.start_fail)
         }
     }
@@ -714,8 +974,26 @@ private fun AppsPage(
                         AppCell(
                                 app = app,
                                 onClick = {
-                                    onLoadingStart()
                                     scope.launch(Dispatchers.IO) {
+                                        // User cap (2026-11-22): at most 2 virtual
+                                        // apps may run at the same time. A 3rd launch
+                                        // started while another was still binding hit
+                                        // a stub-process slot race in the engine —
+                                        // the activity got instantiated in the wrong
+                                        // app's process and crashed it. Re-tapping an
+                                        // already-running app is always allowed (the
+                                        // engine just raises its task).
+                                        val alreadyRunning =
+                                                isVirtualAppRunning(app.packageName, userId)
+                                        if (!alreadyRunning &&
+                                                countRunningVirtualApps() >= MAX_CONCURRENT_APPS
+                                        ) {
+                                            withContext(Dispatchers.Main) {
+                                                context.toast(R.string.max_apps_running)
+                                            }
+                                            return@launch
+                                        }
+                                        onLoadingStart()
                                         val steps =
                                                 launchStepsFor(
                                                         context,
@@ -723,11 +1001,14 @@ private fun AppsPage(
                                                         userId,
                                                         app.packageName,
                                                 )
-                                        withContext(Dispatchers.Main) { onLaunchSteps(steps) }
+                                        withContext(Dispatchers.Main) {
+                                            onLaunchSteps(steps, app.name)
+                                        }
                                         repo.launchApk(app.packageName, userId, launchLive)
                                     }
                                 },
                                 onLongClick = { menuApp = app },
+                                running = app.packageName in running,
                         )
                     }
                 }
@@ -909,9 +1190,17 @@ private fun SheetAction(@StringRes labelRes: Int, onClick: () -> Unit) {
     }
 }
 
+/** Universal "this process is alive" green — deliberately NOT a palette role. */
+private val RunningGreen = Color(0xFF43A047)
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun AppCell(app: AppInfo, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun AppCell(
+        app: AppInfo,
+        running: Boolean,
+        onClick: () -> Unit,
+        onLongClick: () -> Unit,
+) {
     Column(
             modifier =
                     Modifier.fillMaxWidth()
@@ -921,25 +1210,40 @@ private fun AppCell(app: AppInfo, onClick: () -> Unit, onLongClick: () -> Unit) 
             horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val bitmap = remember(app) { iconToBitmap(app.icon) }
-        if (bitmap != null) {
-            Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = app.name,
-                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.Fit,
-            )
-        } else {
-            Box(
-                    modifier =
-                            Modifier.size(52.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                        "?",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.titleMedium,
+        Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+            if (bitmap != null) {
+                Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = app.name,
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Fit,
+                )
+            } else {
+                Box(
+                        modifier =
+                                Modifier.size(52.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                            "?",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            }
+            if (running) {
+                // Live-process badge, top-left; ring in the screen background so
+                // it reads against any icon.
+                Box(
+                        modifier =
+                                Modifier.align(Alignment.TopStart)
+                                        .padding(1.dp)
+                                        .size(13.dp)
+                                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(RunningGreen)
                 )
             }
         }

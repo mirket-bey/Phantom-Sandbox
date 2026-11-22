@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -287,13 +289,35 @@ private fun DrawScope.drawBars(phase: Float, color: Color, stroke: Float) {
  * white page in dark mode.
  */
 @Composable
-fun PhantomLoadingOverlay(steps: List<String> = emptyList(), modifier: Modifier = Modifier) {
+fun PhantomLoadingOverlay(
+        steps: List<String> = emptyList(),
+        title: String = "",
+        modifier: Modifier = Modifier,
+) {
+    // Full-screen touch barrier: while a launch is in flight this overlay IS
+    // the screen — taps must not reach the grid behind it. Starting a second
+    // app while another was still binding caused a stub-process slot race in
+    // the engine (a second app's activity got instantiated in the first one's
+    // process → ClassNotFoundException crash, seen 2026-11-22).
     Box(
             modifier =
                     modifier.fillMaxSize()
                             .background(
                                     MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
-                            ),
+                            )
+                            .pointerInput(Unit) {
+                                // Swallow EVERY pointer event, not just completed
+                                // taps (detectTapGestures leaves the down pass
+                                // unconsumed — a press still reached the grid and
+                                // started a second launch in the first test).
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Main)
+                                                .changes
+                                                .forEach { it.consume() }
+                                    }
+                                }
+                            },
             contentAlignment = Alignment.Center,
     ) {
         androidx.compose.material3.Surface(
@@ -306,6 +330,16 @@ fun PhantomLoadingOverlay(steps: List<String> = emptyList(), modifier: Modifier 
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.padding(horizontal = 32.dp, vertical = 28.dp),
             ) {
+                // The launch screen has no separate icon splash anymore, so the
+                // app being started names itself here.
+                if (title.isNotEmpty()) {
+                    Text(
+                            title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     PhantomLoader(size = 60.dp)
                 }

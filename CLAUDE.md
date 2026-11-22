@@ -77,7 +77,27 @@ activity has no `android:process`) on every scheme change; LauncherActivity
 paints window + status bar + inflated root + name ink with it (the root view's
 own `?android:attr/colorBackground` must be overridden AFTER setContentView —
 setting the content view's color alone is invisible). Device-verified: splash
-zemin #111016 / ink #E6E6EA match the live scheme. Same day: **host boot is
+background #111016 / ink #E6E6EA match the live scheme. LATER SAME DAY the
+splash itself went **dormant** (see launch-screen note below) — the bridge
+stays wired in case `isEnableLauncherActivity()` is ever re-enabled.
+**Launch screen = the steps overlay only (2026-11-22, user decision):**
+`BlackBoxLoader`'s ClientConfiguration now returns `isEnableLauncherActivity()
+= false`, so `BlackBoxCore.startActivity` goes straight to the engine — the
+icon+name splash and the steps overlay used to stack (splash on top, hiding
+the log). `PhantomLoadingOverlay` gained a `title` param (the app being
+started names itself) and Main's overlay now lives from tap until the launched
+app actually covers the home screen (`ON_STOP` clears it; `onLoadingEnd(failed)`
+drops it instantly on a failed launch; 60 s safety timeout — the old 1.5 s
+auto-hide is gone). **Running-app UI:** green dot on grid cells (`AppCell
+running: Boolean`, fixed `#43A047` — deliberately not a palette role) driven by
+`isVirtualAppRunning()` = `BActivityManager.getRunningAppProcesses(pkg, userId)`
+non-empty (engine process records exist only for virtual apps, so a live
+record == running; recomputed with every grid reload); overflow-menu **"Running
+apps"** sheet (`RunningAppsSheet`) lists every live virtual app across profiles
+("label / User N" rows, per-row stop via `stopPackage`, "Stop all", remark-aware
+profile labels). Device-verified all three: overlay-wait-then-app-open, dot
+appears on return + vanishes after stop, sheet stop-all empties + toasts.
+Same day: **host boot is
 quiet** — `WelcomeActivity` no longer shows the loader overlay (user decision:
 the loader belongs to VIRTUAL-app launches; it stays in MainActivity's
 launch-steps overlay and the GMS screen), it renders a plain scheme-colored

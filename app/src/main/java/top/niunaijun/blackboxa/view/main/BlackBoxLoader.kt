@@ -235,6 +235,16 @@ class BlackBoxLoader {
                                     }
                                 }
 
+                                // The icon+name splash (LauncherActivity) is off: the home
+                                // screen's launch-steps overlay IS the launch screen now, and
+                                // the two stacked — the splash on top hiding the step log.
+                                // BlackBoxCore.startActivity goes straight to the engine with
+                                // this false; the splash code stays dormant (2026-11-22,
+                                // user decision).
+                                override fun isEnableLauncherActivity(): Boolean {
+                                    return false
+                                }
+
                                 override fun isHideRoot(): Boolean {
                                     return try {
                                         mHideRoot

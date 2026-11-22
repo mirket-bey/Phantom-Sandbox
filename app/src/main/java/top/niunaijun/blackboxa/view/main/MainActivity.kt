@@ -10,7 +10,9 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.app.Activity
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -26,12 +28,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -98,7 +102,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.app.LauncherStyle
+import top.niunaijun.blackbox.entity.location.BLocation
 import top.niunaijun.blackbox.fake.frameworks.BLocationManager
+import top.niunaijun.blackbox.fake.spoof.CountryCatalog
 import top.niunaijun.blackbox.fake.spoof.SpoofStore
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
 import top.niunaijun.blackbox.fake.spoof.TunnelStore
@@ -113,6 +119,7 @@ import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.ShortcutUtil
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
+import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
 import top.niunaijun.blackboxa.view.list.ListActivity
 import top.niunaijun.blackboxa.view.profile.ProfileSettingsActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
@@ -392,10 +399,27 @@ private fun MainRoute(
                         ?: "User $currentUserId"
         )
     }
+    // The old profile-settings ring screen owned the remark edit; with the ring
+    // gone, tapping the header (title + remark) edits it right here.
+    var remarkDialog by remember(currentUserId) { mutableStateOf(false) }
 
     fun refreshAll() {
         userIds = loadUserIds()
         refreshTick++
+    }
+
+    // A stopped app's engine process record dies slightly AFTER stopPackage
+    // returns, so an immediate isVirtualAppRunning re-query still says
+    // "running" and the green dot lingers until the pager re-renders the page
+    // (user, 2026-11-22). Re-check on a short ladder until the record clears.
+    fun refreshSoon() {
+        refreshAll()
+        scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(1200)
+            withContext(Dispatchers.Main) { refreshAll() }
+            kotlinx.coroutines.delay(3000)
+            withContext(Dispatchers.Main) { refreshAll() }
+        }
     }
 
     // Installs chosen in ListActivity arrive through the activity's LiveData.
@@ -441,13 +465,7 @@ private fun MainRoute(
                                 ),
                         title = {
                             Column(
-                                    modifier =
-                                            Modifier.clickable {
-                                                ProfileSettingsActivity.start(
-                                                        context,
-                                                        currentUserId,
-                                                )
-                                            }
+                                    modifier = Modifier.clickable { remarkDialog = true }
                             ) {
                                 Text(
                                         stringResource(R.string.app_name),
@@ -499,10 +517,7 @@ private fun MainRoute(
                                             },
                                             onClick = {
                                                 overflowOpen = false
-                                                ProfileSettingsActivity.start(
-                                                        context,
-                                                        ProfileSettingsActivity.DEFAULTS_USER,
-                                                )
+                                                ProfileSettingsActivity.start(context)
                                             },
                                     )
                                     DropdownMenuItem(
@@ -588,7 +603,7 @@ private fun MainRoute(
                             launchSteps = steps
                             launchTitle = title
                         },
-                        onDataChanged = { refreshAll() },
+                        onDataChanged = { refreshSoon() },
                 )
             }
             Row(
@@ -623,7 +638,42 @@ private fun MainRoute(
         RunningAppsSheet(
                 userIds = userIds.toList(),
                 onDismiss = { runningSheetOpen = false },
-                onChanged = { refreshAll() },
+                onChanged = { refreshSoon() },
+        )
+    }
+
+    if (remarkDialog) {
+        var text by remember(remark) { mutableStateOf(remark) }
+        AlertDialog(
+                onDismissRequest = { remarkDialog = false },
+                title = { Text(stringResource(R.string.userRemark)) },
+                text = {
+                    OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                            onClick = {
+                                remark = text.trim().ifEmpty { "User $currentUserId" }
+                                AppManager.mRemarkSharedPreferences
+                                        .edit()
+                                        .putString("Remark$currentUserId", remark)
+                                        .apply()
+                                remarkDialog = false
+                            }
+                    ) {
+                        Text(stringResource(R.string.done))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { remarkDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
         )
     }
 }
@@ -697,9 +747,11 @@ private fun RunningAppsSheet(
     ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = rememberModalBottomSheetState(),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
         Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -761,7 +813,7 @@ private fun RunningAppsSheet(
                                 modifier =
                                         Modifier.fillMaxWidth()
                                                 .clickable { stop(row) }
-                                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                                .padding(horizontal = 20.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -889,7 +941,56 @@ private fun AppsPage(
     var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
     var menuApp by remember { mutableStateOf<AppInfo?>(null) }
     var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
-    var fakeLocApp by remember { mutableStateOf<AppInfo?>(null) }
+    // Long-press fake-location controls: the sheet queries the app's current
+    // pattern while open, "App fake location" opens the map directly (no ring
+    // dialog in between); pendingMapApp carries the package to the result.
+    var menuPattern by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(menuApp) {
+        menuPattern =
+                menuApp?.let { a ->
+                    withContext(Dispatchers.IO) {
+                        BLocationManager.get().getPattern(userId, a.packageName)
+                    }
+                }
+    }
+    var pendingMapApp by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val mapLauncher =
+            rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                result ->
+                val target = pendingMapApp
+                pendingMapApp = null
+                if (target == null ||
+                        result.resultCode != Activity.RESULT_OK ||
+                        result.data == null
+                )
+                    return@rememberLauncherForActivityResult
+                val lat = result.data!!.getDoubleExtra("latitude", 0.0)
+                val lon = result.data!!.getDoubleExtra("longitude", 0.0)
+                scope.launch(Dispatchers.IO) {
+                    BLocationManager.get()
+                            .setPattern(userId, target.first, BLocationManager.OWN_MODE)
+                    BLocationManager.get()
+                            .setLocation(userId, target.first, BLocation(lat, lon))
+                    // Same region resolution as the Fake Location screen: a
+                    // picked point also decides the profile's SIM/timezone country.
+                    val region = CountryCatalog.forPoint(lat, lon)
+                    if (region != null) SpoofStore.setRegion(userId, region.id, "")
+                    withContext(Dispatchers.Main) {
+                        toast(
+                                context.getString(
+                                        R.string.set_location,
+                                        lat.toString(),
+                                        lon.toString(),
+                                )
+                        )
+                        if (region != null) toast("Region of this profile: " + region.name)
+                        else
+                            toast(
+                                    "This area is not supported yet, SIM and time zone stay as they are"
+                            )
+                    }
+                }
+            }
     // Packages of THIS profile with at least one live engine process — the
     // green dot on the grid cell. Recomputed whenever the app list is reloaded
     // (page entry, resume, refreshTick), so returning from an app updates it.
@@ -1019,6 +1120,15 @@ private fun AppsPage(
         ModalBottomSheet(
                 onDismissRequest = { menuApp = null },
                 sheetState = rememberModalBottomSheetState(),
+                // The default sheet tone is the untouched M3 baseline surface —
+                // nearly identical to our near-black background, so the menu
+                // read as "nothing there" (user, 2026-11-22). surfaceVariant is
+                // the app's guaranteed-contrast card tone.
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                // Default content insets put ~24dp + the nav bar around the
+                // rows on top of the row padding itself — the menu read as
+                // mostly empty background. Own the padding now.
+                contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         ) {
             SheetAction(R.string.app_stop) {
                 menuApp = null
@@ -1028,9 +1138,27 @@ private fun AppsPage(
                 menuApp = null
                 confirm = ConfirmAction.Clear(app)
             }
-            SheetAction(R.string.fake_location) {
+            SheetAction(R.string.app_fake_location) {
                 menuApp = null
-                fakeLocApp = app
+                pendingMapApp = app.packageName to app.name
+                mapLauncher.launch(
+                        Intent(context, FollowMyLocationOverlay::class.java)
+                                .putExtra("pkg", app.packageName)
+                )
+            }
+            if (menuPattern != null && menuPattern != BLocationManager.CLOSE_MODE) {
+                SheetAction(R.string.use_real_location) {
+                    menuApp = null
+                    scope.launch(Dispatchers.IO) {
+                        BLocationManager.get()
+                                .setPattern(
+                                        userId,
+                                        app.packageName,
+                                        BLocationManager.CLOSE_MODE,
+                                )
+                    }
+                    toast(R.string.restart_module)
+                }
             }
             SheetAction(R.string.app_shortcut) {
                 menuApp = null
@@ -1048,60 +1176,8 @@ private fun AppsPage(
                     confirm = ConfirmAction.Remove(app)
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
         }
-    }
-
-    if (fakeLocApp != null) {
-        val app = fakeLocApp!!
-        // App tier of the settings ring: this (userId, package) pattern is what
-        // the engine installs the location provider from at process start.
-        // "On" = follow the profile's chosen region.
-        var pattern by remember(app) { mutableStateOf<Int?>(null) }
-        LaunchedEffect(app) {
-            pattern = withContext(Dispatchers.IO) {
-                BLocationManager.get().getPattern(userId, app.packageName)
-            }
-        }
-        val current = pattern
-        AlertDialog(
-                onDismissRequest = { fakeLocApp = null },
-                title = { Text(context.getString(R.string.fake_location_for_app, app.name)) },
-                text = {
-                    Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                                stringResource(R.string.profile_tunnel_desc),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                                checked = current != null && current != BLocationManager.CLOSE_MODE,
-                                enabled = current != null,
-                                onCheckedChange = { on ->
-                                    scope.launch(Dispatchers.IO) {
-                                        BLocationManager.get()
-                                                .setPattern(
-                                                        userId,
-                                                        app.packageName,
-                                                        if (on) BLocationManager.DEFAULT_MODE
-                                                        else BLocationManager.CLOSE_MODE,
-                                                )
-                                    }
-                                    context.toast(R.string.restart_module)
-                                    fakeLocApp = null
-                                },
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { fakeLocApp = null }) {
-                        Text(stringResource(R.string.done))
-                    }
-                },
-        )
     }
 
     val action = confirm
@@ -1151,6 +1227,10 @@ private fun AppsPage(
                                                             action.app.name,
                                                     )
                                             )
+                                            // refreshSoon's ladder clears the
+                                            // green dot once the engine record
+                                            // is actually gone.
+                                            onDataChanged()
                                         } catch (e: Exception) {
                                             Log.e("AppsPage", "stopPackage: ${e.message}")
                                         }
@@ -1178,14 +1258,21 @@ private sealed class ConfirmAction(val app: AppInfo) {
 
 @Composable
 private fun SheetAction(@StringRes labelRes: Int, onClick: () -> Unit) {
-    TextButton(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    // Plain clickable row instead of TextButton: the button's enforced 48dp
+    // touch height + default padding left big empty bands around every label
+    // (user: "yazıların yukarısı aşağısı boş arka plan", 2026-11-22) and the
+    // whole sheet read as floating text. The row itself is the hit target.
+    Row(
+            modifier =
+                    Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onClick)
+                            .padding(horizontal = 24.dp, vertical = 11.dp),
     ) {
         Text(
                 stringResource(labelRes),
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Start,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
         )
     }
 }
@@ -1248,12 +1335,19 @@ private fun AppCell(
             }
         }
         Spacer(Modifier.height(6.dp))
+        // Tonal pill under every grid label — the name must never dissolve into
+        // the page background (2026-11-22, same card logic as lists and sheets).
         Text(
                 app.name,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
+                modifier =
+                        Modifier.widthIn(max = 88.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
 }

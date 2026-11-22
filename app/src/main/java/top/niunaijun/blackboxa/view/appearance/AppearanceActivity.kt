@@ -39,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.ui.PhantomScaffold
+import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.ui.anim.LoaderCatalog
 import top.niunaijun.blackboxa.ui.anim.LoaderPreviewTile
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
@@ -101,11 +102,13 @@ private fun AppearanceScreen(onBack: () -> Unit) {
                     Row(
                             modifier =
                                     Modifier.fillMaxWidth()
+                                            .padding(vertical = 2.dp)
                                             .selectable(
                                                     selected = mode == value,
                                                     onClick = { ThemePrefs.setMode(value) },
                                             )
-                                            .padding(vertical = 6.dp),
+                                            .tonalCard()
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = mode == value, onClick = null)
@@ -123,10 +126,12 @@ private fun AppearanceScreen(onBack: () -> Unit) {
             Row(
                     modifier =
                             Modifier.fillMaxWidth()
+                                    .padding(top = 4.dp)
                                     .clickable(enabled = ThemePrefs.supportsDynamic) {
                                         ThemePrefs.setDynamic(!dynamic)
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .tonalCard()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -173,8 +178,10 @@ private fun AppearanceScreen(onBack: () -> Unit) {
             Row(
                     modifier =
                             Modifier.fillMaxWidth()
+                                    .padding(top = 4.dp)
                                     .clickable { LoaderCatalogActivity.start(context) }
-                                    .padding(vertical = 8.dp),
+                                    .tonalCard()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -229,8 +236,10 @@ private fun PaletteRow(
     Row(
             modifier =
                     Modifier.fillMaxWidth()
+                            .padding(vertical = 3.dp)
                             .clickable(onClick = onSelect)
-                            .padding(vertical = 10.dp),
+                            .tonalCard()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

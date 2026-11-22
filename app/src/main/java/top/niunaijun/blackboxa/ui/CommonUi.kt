@@ -2,6 +2,7 @@ package top.niunaijun.blackboxa.ui
 
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -110,6 +111,20 @@ fun PhantomScaffold(
     }
 }
 
+/**
+ * Rounded tonal card behind a list row (2026-11-22, user ask): text must never sit on
+ * the bare screen background — same reasoning that makes the bottom sheets and menus
+ * readable, their content rides a tonal panel. Applied BEFORE the row's content
+ * padding so the color block covers the text's breathing room.
+ */
+@Composable
+fun Modifier.tonalCard(): Modifier =
+        this.clip(RoundedCornerShape(16.dp))
+                // surfaceVariant, not surfaceContainer: in our generated schemes it is
+                // the "card" tone whose separation from the background is guaranteed
+                // by contrastScheme(); surfaceContainer is the untouched M3 baseline.
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+
 /** Section header inside settings-style lists (M3: small colored label). */
 @Composable
 fun SectionHeader(text: String) {
@@ -126,7 +141,10 @@ fun SectionHeader(text: String) {
 fun SettingRow(title: String, summary: String = "", onClick: () -> Unit) {
     Row(
             modifier =
-                    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
+                    Modifier.fillMaxWidth()
+                            .clickable(onClick = onClick)
+                            .tonalCard()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -159,7 +177,8 @@ fun SwitchRow(
             modifier =
                     Modifier.fillMaxWidth()
                             .clickable { onCheckedChange(!checked) }
-                            .padding(vertical = 10.dp),
+                            .tonalCard()
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

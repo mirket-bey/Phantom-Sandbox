@@ -78,8 +78,13 @@ public final class TunnelManager {
         }
     }
 
-    /** Started once; keeps Liveness beacons fresh and resurrects silently-dead guard/tor. */
-    private static void startHeartbeat() {
+    /**
+     * Started once; keeps Liveness beacons fresh and resurrects silently-dead guard/tor.
+     * Also called from ":black" boot (BProcessManagerService.systemReady) — after a restart
+     * the in-memory state is empty, and only a running heartbeat can notice the previous
+     * instance's orphaned guard/tor beacons and release them (2026-11-22: stuck VPN icon).
+     */
+    public static void startHeartbeat() {
         if (sHeartbeatStarted) return;
         synchronized (TunnelManager.class) {
             if (sHeartbeatStarted) return;
@@ -102,12 +107,17 @@ public final class TunnelManager {
         try {
             boolean engaged = !RUNNING.isEmpty() || !ACTIVE.isEmpty() || !NONE_USERS.isEmpty()
                     || !CUSTOM_USERS.isEmpty() || !PENDING_SHUTDOWN.isEmpty();
-            if (!engaged) return;
-            Liveness.beat(Liveness.BLACK);
-            for (Map.Entry<Integer, SingBoxTunnel> e : RUNNING.entrySet()) {
-                int port = e.getValue().getSocksPort();
-                if (port > 0) TunnelState.beat(e.getKey(), port);
+            if (engaged) {
+                Liveness.beat(Liveness.BLACK);
+                for (Map.Entry<Integer, SingBoxTunnel> e : RUNNING.entrySet()) {
+                    int port = e.getValue().getSocksPort();
+                    if (port > 0) TunnelState.beat(e.getKey(), port);
+                }
             }
+            // The cleanup below is NOT gated on "engaged": after a ":black" restart every
+            // map is empty yet the PREVIOUS instance's guard/tor may still hold the VPN
+            // and tor processes alive. An early return here was exactly how the VPN icon
+            // stayed up with zero apps running (2026-11-22).
             long now = System.currentTimeMillis();
             // Reverse orphans: beacon ALIVE but nothing wants it anymore = a stop intent we
             // sent got lost (MIUI background-start limits). Re-send every tick until silence;

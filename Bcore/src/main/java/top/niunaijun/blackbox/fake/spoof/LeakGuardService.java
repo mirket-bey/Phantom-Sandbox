@@ -151,9 +151,14 @@ public final class LeakGuardService extends VpnService {
             android.os.Process.killProcess(android.os.Process.myPid());
             return START_NOT_STICKY;
         }
-        if (sRunning) return START_STICKY;
+        // NOT sticky: on stop we killProcess(), and a STICKY flag would make AMS relaunch
+        // this service as a brief zombie (observed 2026-11-22 during the idle-shutdown
+        // test — a fresh :leak_guard pid for no reason). Re-arm after a real system kill
+        // is covered by TunnelManager's beacon-staleness watchdog, which beats sticky
+        // redelivery anyway (the null-intent path below just self-stops).
+        if (sRunning) return START_NOT_STICKY;
         armOrAskConsent();
-        return START_STICKY;
+        return START_NOT_STICKY; // see above: kill-to-stop + STICKY = zombie relaunch
     }
 
     @Override

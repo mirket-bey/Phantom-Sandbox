@@ -315,18 +315,65 @@ public class BLocationManagerService extends IBLocationManagerService.Stub imple
 
     private static final java.util.Set<Integer> sLoggedDefault = new java.util.HashSet<>();
 
-    /** A position inside the region of the profile, or null when the profile has no region. */
+    /**
+     * Pkg key carrying an explicitly picked DEFAULT fake spot — per profile
+     * (userId >= 0) or system-wide (userId == -1, the UI's Default settings
+     * screen). A real package can never be named this and apps only ever query
+     * their own name, so the value rides the existing per-(userId,pkg) config
+     * map: no new serialization format, no migration.
+     */
+    public static final String DEFAULT_PKG = "__default__";
+
+    /** userId -1 slot: the system-wide default every profile falls back to. */
+    private static final int SYSTEM_DEFAULT_USER = -1;
+
+    @Override
+    public void setDefaultLocation(int userId, BLocation location) {
+        synchronized (mLocationConfigs) {
+            BLocationConfig config = getOrCreateConfig(userId, DEFAULT_PKG);
+            if (location == null) {
+                // "no explicit default" — CLOSE on this pseudo-pkg just means
+                // empty; it is never read as an app pattern.
+                config.pattern = BLocationManager.CLOSE_MODE;
+                config.location = null;
+            } else {
+                config.pattern = BLocationManager.OWN_MODE;
+                config.location = location;
+            }
+            save();
+        }
+    }
+
+    @Override
+    public BLocation getDefaultLocation(int userId) {
+        synchronized (mLocationConfigs) {
+            BLocationConfig config = getOrCreateConfig(userId, DEFAULT_PKG);
+            return config.pattern == BLocationManager.OWN_MODE ? config.location : null;
+        }
+    }
+
+    /**
+     * Position a DEFAULT_MODE app receives: the profile's own picked default
+     * spot, else a point inside the profile's region, else the system-wide
+     * default; null keeps the real location.
+     */
     private static BLocation defaultLocation(int userId) {
+        BLocation pinned = get().getDefaultLocation(userId);
+        if (pinned != null)
+            return pinned;
         double[] p = top.niunaijun.blackbox.fake.spoof.RegionLocation.forProfile(
                 top.niunaijun.blackbox.fake.spoof.SpoofStore.get(userId));
-        if (p == null)
-            return null;
-        synchronized (sLoggedDefault) {
-            if (sLoggedDefault.add(userId)) {
-                android.util.Log.i("SpoofLocation", "Default location of userId=" + userId + ": " + p[0] + ", " + p[1]);
+        if (p != null) {
+            synchronized (sLoggedDefault) {
+                if (sLoggedDefault.add(userId)) {
+                    android.util.Log.i("SpoofLocation", "Default location of userId=" + userId + ": " + p[0] + ", " + p[1]);
+                }
             }
+            return new BLocation(p[0], p[1]);
         }
-        return new BLocation(p[0], p[1]);
+        if (userId == SYSTEM_DEFAULT_USER)
+            return null;
+        return get().getDefaultLocation(SYSTEM_DEFAULT_USER);
     }
 
     public void save() {

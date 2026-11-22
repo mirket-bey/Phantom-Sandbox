@@ -9,7 +9,7 @@
     <string name="filter">Filter</string>
     <string name="open_source_path">Open Source</string>
     <string name="xp_setting">Xposed Setting</string>
-    <string name="fake_location">Fake Location(Preview)</string>
+    <string name="fake_location">Fake Location</string>
     <string name="real_location">Real Location</string>
     <string name="set_location">Set Fake Location Successfully:%s-%s</string>
     <string name="close_fake_location">Disable FakeLocation</string>
@@ -113,14 +113,17 @@
     <string name="max_apps_running">You can run at most 2 apps at the same time — stop one from the "Running apps" menu first</string>
     <string name="no_apps">No apps found</string>
 
-    <!-- Ring-style scoped settings: app > profile > system defaults -->
-    <string name="profile_settings">Profile settings</string>
+    <!-- System defaults screen (the old app>profile>system "ring" was removed
+         2026-11-22: profile entries live in the home overflow, per-app fake
+         location in the app long-press menu — this screen is only defaults). -->
     <string name="defaults_settings">Default settings</string>
-    <string name="defaults_header">These are the settings a profile starts with when it has none of its own. The ring: an app\'s own settings beat the profile\'s, and the profile\'s beat these defaults.</string>
-    <string name="copy_to_defaults">Copy this profile\'s tunnel settings to defaults</string>
-    <string name="copied_to_defaults">Copied — new profiles start with these tunnel settings</string>
-    <string name="profile_tunnel_desc">Takes effect the next time the profile\'s apps start.</string>
-    <string name="fake_location_for_app">Fake location for %s</string>
+    <string name="defaults_header">These are the settings a profile (or an app inside it) falls back to when it has none of its own.</string>
+    <string name="default_fake_location">Default fake location</string>
+    <string name="fake_location_follow_region">Follows the profile region</string>
+    <string name="fake_location_follow_region_instead">Follow the profile region instead</string>
+    <string name="fake_location_default_cleared">Back to following the profile region</string>
+    <string name="app_fake_location">App fake location</string>
+    <string name="use_real_location">Use real location</string>
     <string name="step_location">Setting fake location…</string>
 
     <string name="launch_step_tor">Bringing up the Tor tunnel…</string>

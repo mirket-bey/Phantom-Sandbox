@@ -152,6 +152,13 @@ public final class Liveness {
             if (cmdline.isEmpty()) continue; // kernel thread / empty
             // Helpers all start with the host package ("pkg", "pkg:black", "pkg:phantom_tor").
             if (cmdline.startsWith(hostPackage)) continue;
+            // Debug/shell children share our uid under adb (run-as execs "logcat", "sh",
+            // "toybox"... observed 2026-11-22: a leftover logcat from a test session fooled
+            // this check, so the guard believed "a virtual app is alive" and self-released
+            // never — the VPN icon stuck). Virtual-app processes run under the virtual
+            // PACKAGE name, which always contains a dot; bare tool names never do, and
+            // absolute paths ("/system/xbin/...") are binaries we did not fork.
+            if (!cmdline.contains(".") || cmdline.startsWith("/")) continue;
             return true; // a process we cannot name as a helper: virtual app process
         }
         return false;

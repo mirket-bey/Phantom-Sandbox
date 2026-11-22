@@ -163,6 +163,28 @@ public class BLocationManager extends BlackManager<IBLocationManagerService> {
         return null;
     }
 
+    /**
+     * The explicit default fake spot of a profile (or of the whole system —
+     * pass userId -1). Apps in DEFAULT_MODE fall back to it; null clears it
+     * back to "follow the profile region".
+     */
+    public void setDefaultLocation(int userId, BLocation location) {
+        try {
+            getService().setDefaultLocation(userId, location);
+        } catch (RemoteException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public BLocation getDefaultLocation(int userId) {
+        try {
+            return getService().getDefaultLocation(userId);
+        } catch (RemoteException e) {
+            e.printStackTrace();
+        }
+        return null;
+    }
+
     public void setGlobalLocation(BLocation location) {
         try {
             getService().setGlobalLocation(location);

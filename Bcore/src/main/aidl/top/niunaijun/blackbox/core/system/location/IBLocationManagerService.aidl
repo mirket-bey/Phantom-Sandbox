@@ -39,6 +39,10 @@ interface IBLocationManagerService {
 
     BLocation getGlobalLocation();
 
+    void setDefaultLocation(int userId, in BLocation location);
+
+    BLocation getDefaultLocation(int userId);
+
     void requestLocationUpdates(in IBinder listener, String packageName, int userId);
 
     void removeUpdates(in IBinder listener);

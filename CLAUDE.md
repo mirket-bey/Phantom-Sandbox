@@ -97,6 +97,44 @@ apps"** sheet (`RunningAppsSheet`) lists every live virtual app across profiles
 ("label / User N" rows, per-row stop via `stopPackage`, "Stop all", remark-aware
 profile labels). Device-verified all three: overlay-wait-then-app-open, dot
 appears on return + vanishes after stop, sheet stop-all empties + toasts.
+**Same-evening follow-ups (2026-11-22, device-verified):** (a) *VPN-icon
+lifecycle:* `heartbeatTick`'s reverse-orphan cleanup moved BEFORE the
+`engaged` early-return (after a `:black` restart every map is empty — the old
+`if (!engaged) return` skipped it and the previous instance's orphaned
+guard/tor kept the VPN icon up forever); `startHeartbeat()` is now also called
+from `BProcessManagerService.systemReady` (boot, not first launch);
+LeakGuardService is `START_NOT_STICKY` on every path (STICKY + killProcess =
+AMS relaunches a zombie `:leak_guard` — observed as a fresh pid at stop time);
+`Liveness.virtualAppsRunning` ignores cmdlines without a "." — run-as-spawned
+`logcat`/`sh` share our uid and one fooled it into "an app is alive, stay
+armed" (that was the stuck-icon report). (b) *Tonal-card pass (user ask —
+"text disappears into the background"):* shared `Modifier.tonalCard()` uses
+**surfaceVariant**, the generated schemes' contrast-guaranteed card tone
+(surfaceContainer is untouched M3 baseline) — applied to grid label pills,
+picker/fake-list rows, SettingRow/SwitchRow, tunnel/appearance rows; both
+bottom sheets get `containerColor = surfaceVariant` + `contentWindowInsets =
+0`, and `SheetAction` became a full-width clickable Row (TextButton's enforced
+48dp box made menus look like floating labels and hard to hit). (c) *The
+settings ring is GONE:* ProfileSettingsActivity = system-defaults screen only
+(profile middle-ring + "copy to defaults" deleted; remark edit moved to a
+title-tap dialog in MainActivity); strings `profile_settings`/
+`copy_to_defaults`/`profile_tunnel_desc`/`fake_location_for_app` deleted.
+(d) *Default fake location (engine + UI):* DEFAULT_MODE fallback is now
+profile-picked default spot → profile region → system default (userId -1) →
+real; stored in the location config's existing (userId, pkg=`"__default__"`)
+slot — no serialization change, two new AIDL methods (`setDefaultLocation`/
+`getDefaultLocation`). Default settings screen: map picker +
+"Follow the profile region instead" reset. Long-press menu: **"App fake
+location"** opens the map directly (sets OWN_MODE, resolves the profile
+region like the fake-location screen does) and **"Use real location"** appears
+only while the app's pattern is on; the old pattern-toggle dialog is deleted.
+(e) *Green-dot freshness:* stopping schedules refresh re-checks at +1.2 s and
++4.2 s (`refreshSoon`) — the engine process record dies slightly AFTER
+stopPackage returns, so the immediate re-query kept the dot up until a pager
+re-render (user-visible staleness). Test-harness note: an "app doesn't open
+anymore" scare at 19:59 was **MIUI OneKeyClean** killing the app (`am_kill
+... OneKeyClean` in the events buffer) — check that first when the app
+"randomly" vanishes.
 Same day: **host boot is
 quiet** — `WelcomeActivity` no longer shows the loader overlay (user decision:
 the loader belongs to VIRTUAL-app launches; it stays in MainActivity's

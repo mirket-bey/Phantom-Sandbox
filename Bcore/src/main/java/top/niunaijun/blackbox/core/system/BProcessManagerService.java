@@ -341,5 +341,10 @@ public class BProcessManagerService implements ISystemService {
     @Override
     public void systemReady() {
         FileUtils.deleteDir(BEnvironment.getProcDir());
+        // ":black" boot: the previous instance may have been killed (MIUI) while the leak
+        // guard / tor daemons stayed alive as orphans — their idle shutdown died with our
+        // in-memory state. The heartbeat's reverse-orphan pass releases them within a tick;
+        // it must run from boot, not only after the first virtual-app launch.
+        top.niunaijun.blackbox.fake.spoof.TunnelManager.startHeartbeat();
     }
 }

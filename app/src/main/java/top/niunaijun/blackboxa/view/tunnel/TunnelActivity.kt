@@ -44,6 +44,7 @@ import top.niunaijun.blackbox.fake.spoof.TunnelStore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
+import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.util.toast
 
 /**
@@ -216,7 +217,10 @@ private fun ModeOption(
 ) {
     Row(
             modifier =
-                    Modifier.fillMaxWidth().selectable(selected = selected, onClick = onSelect),
+                    Modifier.fillMaxWidth()
+                            .selectable(selected = selected, onClick = onSelect)
+                            .tonalCard()
+                            .padding(12.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

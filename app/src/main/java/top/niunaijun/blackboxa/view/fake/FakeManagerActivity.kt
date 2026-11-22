@@ -60,6 +60,7 @@ import top.niunaijun.blackboxa.ui.ObserveLiveData
 import top.niunaijun.blackboxa.ui.anim.PhantomLoader
 import top.niunaijun.blackboxa.ui.phantomStatusBar
 import top.niunaijun.blackboxa.ui.phantomTopBarColors
+import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.InjectionUtil
 import top.niunaijun.blackboxa.util.toast
@@ -267,7 +268,9 @@ private fun FakeLocationRow(
     Row(
             modifier =
                     Modifier.fillMaxWidth()
+                            .padding(vertical = 3.dp)
                             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                            .tonalCard()
                             .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -55,6 +55,7 @@ import top.niunaijun.blackboxa.ui.ObserveLiveData
 import top.niunaijun.blackboxa.ui.anim.PhantomLoader
 import top.niunaijun.blackboxa.ui.phantomStatusBar
 import top.niunaijun.blackboxa.ui.phantomTopBarColors
+import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.InjectionUtil
 
@@ -193,7 +194,11 @@ private fun PickerScreen(activity: ListActivity, viewModel: ListViewModel) {
 private fun AppPickRow(app: InstalledAppBean, onClick: () -> Unit) {
     Row(
             modifier =
-                    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(12.dp),
+                    Modifier.fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clickable(onClick = onClick)
+                            .tonalCard()
+                            .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
     ) {
         AppIcon(app.icon)

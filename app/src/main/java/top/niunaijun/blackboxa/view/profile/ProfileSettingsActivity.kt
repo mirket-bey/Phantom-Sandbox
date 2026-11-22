@@ -1,11 +1,13 @@
 package top.niunaijun.blackboxa.view.profile
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,22 +23,17 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,57 +43,47 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import top.niunaijun.blackbox.entity.location.BLocation
+import top.niunaijun.blackbox.fake.frameworks.BLocationManager
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
 import top.niunaijun.blackbox.fake.spoof.TunnelDefaults
-import top.niunaijun.blackbox.fake.spoof.TunnelStore
 import top.niunaijun.blackboxa.R
-import top.niunaijun.blackboxa.app.AppManager
+import top.niunaijun.blackboxa.ui.SectionHeader
+import top.niunaijun.blackboxa.ui.SettingRow
 import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
+import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.util.toast
-import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
-import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
+import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
 
 /**
- * The middle ring of the scoped-settings cascade (app settings > profile
- * settings > system defaults).
+ * The system defaults screen — what a profile (or an app inside it) falls back
+ * to when it has nothing of its own: the default tunnel mode (TunnelStore
+ * falls back to TunnelDefaults when a profile has no tunnel.json, so this is
+ * real engine behavior, not just UI) and the default fake location.
  *
- * Two modes in one screen:
- *  - userId >= 0: this profile's settings (remark, tunnel — the full form in
- *    TunnelActivity —, fake location) plus a one-tap "copy tunnel settings to
- *    defaults".
- *  - userId == DEFAULTS_USER: the system defaults new profiles start from.
- *    TunnelStore falls back to TunnelDefaults when a profile has no
- *    tunnel.json, so this ring is real engine behavior, not just UI.
+ * The old three-ring cascade (app > profile > system, with a copy-to-defaults
+ * middle screen) was removed on the user's call (2026-11-22): profile entries
+ * live in the home overflow already, per-app fake location lives in the app's
+ * long-press menu, so this screen is only ever about defaults.
  */
 class ProfileSettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val userId = intent.getIntExtra("userID", DEFAULTS_USER)
-        setContent {
-            PhantomTheme {
-                if (userId == DEFAULTS_USER) {
-                    DefaultsScreen(onBack = { finish() })
-                } else {
-                    ProfileScreen(userId = userId, onBack = { finish() })
-                }
-            }
-        }
+        setContent { PhantomTheme { DefaultsScreen(onBack = { finish() }) } }
     }
 
     companion object {
-        const val DEFAULTS_USER = -1
+        /** The system-wide slot of the engine's default-location store. */
+        const val SYSTEM_USER = -1
 
-        fun start(context: Context, userId: Int) {
-            val intent = Intent(context, ProfileSettingsActivity::class.java)
-            intent.putExtra("userID", userId)
-            context.startActivity(intent)
+        fun start(context: Context) {
+            context.startActivity(Intent(context, ProfileSettingsActivity::class.java))
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Shell(title: String, onBack: () -> Unit, content: @Composable (Modifier) -> Unit) {
     PhantomStatusBar(MaterialTheme.colorScheme.primaryContainer)
@@ -131,7 +118,7 @@ private fun Shell(title: String, onBack: () -> Unit, content: @Composable (Modif
                                 .padding(insets)
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             content(Modifier)
             Spacer(Modifier.size(24.dp))
@@ -140,86 +127,26 @@ private fun Shell(title: String, onBack: () -> Unit, content: @Composable (Modif
 }
 
 @Composable
-private fun ProfileScreen(userId: Int, onBack: () -> Unit) {
-    val context = LocalContext.current
-    var remark by
-            remember {
-                mutableStateOf(
-                        AppManager.mRemarkSharedPreferences.getString("Remark$userId", null)
-                                ?: "User $userId"
-                )
-    }
-    var remarkDialog by remember { mutableStateOf(false) }
-
-    Shell(title = stringResource(R.string.profile_settings), onBack = onBack) {        SettingRow(stringResource(R.string.userRemark), remark) { remarkDialog = true }
-        SettingRow(
-                stringResource(R.string.tunnel_mode),
-                stringResource(R.string.profile_tunnel_desc),
-        ) {
-            TunnelActivity.start(context, userId)
-        }
-        SettingRow(stringResource(R.string.fake_location), "") {
-            val intent = Intent(context, FakeManagerActivity::class.java)
-            intent.putExtra("userID", userId)
-            context.startActivity(intent)
-        }
-
-        Spacer(Modifier.size(12.dp))
-        HorizontalDivider()
-        Spacer(Modifier.size(12.dp))
-
-        Button(
-                onClick = {
-                    if (TunnelDefaults.set(TunnelStore.get(userId)))
-                            context.toast(R.string.copied_to_defaults)
-                },
-                modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.copy_to_defaults))
-        }
-    }
-
-    if (remarkDialog) {
-        var text by remember(remark) { mutableStateOf(remark) }
-        AlertDialog(
-                onDismissRequest = { remarkDialog = false },
-                title = { Text(stringResource(R.string.userRemark)) },
-                text = {
-                    OutlinedTextField(
-                            value = text,
-                            onValueChange = { text = it },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                            onClick = {
-                                remark = text.trim().ifEmpty { "User $userId" }
-                                AppManager.mRemarkSharedPreferences
-                                        .edit()
-                                        .putString("Remark$userId", remark)
-                                        .apply()
-                                remarkDialog = false
-                            }
-                    ) {
-                        Text(stringResource(R.string.done))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { remarkDialog = false }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                },
-        )
-    }
-}
-
-@Composable
 private fun DefaultsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val initial = remember { TunnelDefaults.get() }
     var mode by remember { mutableStateOf(initial.mode) }
+    // null while the first binder query is in flight; summary falls back to
+    // the "follow region" text until it lands.
+    var defLoc by remember { mutableStateOf<BLocation?>(null) }
+    LaunchedEffect(Unit) { defLoc = BLocationManager.get().getDefaultLocation(ProfileSettingsActivity.SYSTEM_USER) }
+
+    val mapLauncher =
+            rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                result ->
+                if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                    val lat = result.data!!.getDoubleExtra("latitude", 0.0)
+                    val lon = result.data!!.getDoubleExtra("longitude", 0.0)
+                    BLocationManager.get().setDefaultLocation(ProfileSettingsActivity.SYSTEM_USER, BLocation(lat, lon))
+                    defLoc = BLocation(lat, lon)
+                    context.toast(context.getString(R.string.set_location, lat.toString(), lon.toString()))
+                }
+            }
 
     Shell(title = stringResource(R.string.defaults_settings), onBack = onBack) {
         Text(
@@ -227,12 +154,7 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.size(10.dp))
-        Text(
-                stringResource(R.string.tunnel_mode),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-        )
+        SectionHeader(stringResource(R.string.tunnel_mode))
         Column(modifier = Modifier.selectableGroup()) {
             ModeRow(TunnelConfig.Mode.NONE, stringResource(R.string.tunnel_direct),
                     stringResource(R.string.tunnel_direct_desc), mode) { mode = it }
@@ -241,7 +163,14 @@ private fun DefaultsScreen(onBack: () -> Unit) {
             ModeRow(TunnelConfig.Mode.CUSTOM_PROXY, stringResource(R.string.tunnel_custom),
                     stringResource(R.string.tunnel_custom_desc), mode) { mode = it }
         }
-        Spacer(Modifier.size(14.dp))
+        if (mode == TunnelConfig.Mode.CUSTOM_PROXY) {
+            Text(
+                    stringResource(R.string.tunnel_custom_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp),
+            )
+        }
         Button(
                 onClick = {
                     // Build on the stored defaults so invisible fields survive.
@@ -249,20 +178,29 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                         context.toast(R.string.tunnel_saved)
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         ) {
             Text(stringResource(R.string.tunnel_save))
         }
-        if (mode == TunnelConfig.Mode.CUSTOM_PROXY) {
-            Spacer(Modifier.size(8.dp))
-            Text(
-                    stringResource(R.string.tunnel_custom_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+
+        SectionHeader(stringResource(R.string.fake_location))
+        SettingRow(
+                stringResource(R.string.default_fake_location),
+                defLoc?.let { String.format("%.4f, %.4f", it.latitude, it.longitude) }
+                        ?: stringResource(R.string.fake_location_follow_region),
+        ) {
+            mapLauncher.launch(Intent(context, FollowMyLocationOverlay::class.java))
+        }
+        if (defLoc != null) {
+            SettingRow(stringResource(R.string.fake_location_follow_region_instead), "") {
+                BLocationManager.get().setDefaultLocation(ProfileSettingsActivity.SYSTEM_USER, null)
+                defLoc = null
+                context.toast(R.string.fake_location_default_cleared)
+            }
         }
     }
 }
+
 
 @Composable
 private fun ModeRow(
@@ -276,7 +214,8 @@ private fun ModeRow(
             modifier =
                     Modifier.fillMaxWidth()
                             .selectable(selected = value == selected, onClick = { onSelect(value) })
-                            .padding(vertical = 6.dp),
+                            .tonalCard()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Top,
     ) {
         RadioButton(selected = value == selected, onClick = null)
@@ -289,30 +228,5 @@ private fun ModeRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-@Composable
-private fun SettingRow(title: String, summary: String, onClick: () -> Unit) {
-    Row(
-            modifier =
-                    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            if (summary.isNotEmpty()) {
-                Text(
-                        summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

@@ -3,6 +3,7 @@ package top.niunaijun.blackbox.app;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 
@@ -13,6 +14,7 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.R;
 import top.niunaijun.blackbox.utils.Slog;
 import android.util.Log;
+import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.view.animation.OvershootInterpolator;
@@ -95,10 +97,32 @@ public class LauncherActivity extends AppCompatActivity {
             } catch (Exception e) {
                 Slog.w(TAG, "Failed to load app icon or name for " + packageName + ": " + e.getMessage());
             }
+            // The app module pushes the effective Compose palette here, so the
+            // splash follows the chosen scheme (seed palettes included — those
+            // exist only as Compose state, not as XML resources) instead of
+            // only the DayNight fallback.
+            if (LauncherStyle.background != 0) {
+                // Paints over the pre-inflation window frame too.
+                getWindow().setBackgroundDrawable(new ColorDrawable(LauncherStyle.background));
+                getWindow().setStatusBarColor(LauncherStyle.background);
+            }
             setContentView(R.layout.activity_launcher);
+            if (LauncherStyle.background != 0) {
+                // The layout root carries ?android:attr/colorBackground (the
+                // DayNight fallback) which would paint OVER the window/content
+                // color — override the inflated root itself.
+                View root = ((android.view.ViewGroup) findViewById(android.R.id.content))
+                        .getChildAt(0);
+                if (root != null) {
+                    root.setBackgroundColor(LauncherStyle.background);
+                }
+            }
             ImageView iconView = findViewById(R.id.iv_icon);
             TextView nameView = findViewById(R.id.tv_app_name);
             if (nameView != null) {
+                if (LauncherStyle.onBackground != 0) {
+                    nameView.setTextColor(LauncherStyle.onBackground);
+                }
                 nameView.setText(appName);
                 nameView.setAlpha(0f);
                 nameView.animate()

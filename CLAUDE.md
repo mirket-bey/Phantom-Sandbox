@@ -60,11 +60,31 @@ app the instant a choice changes; `AppCompatDelegate.setDefaultNightMode`
 carries the same decision to the still-XML screens (which is why their
 `values-night/` counterparts now exist: `values-night/themes.xml` uses
 `Theme.Material3.Dark.NoActionBar` and `values-night/colors.xml` mirrors
-`ThemePrefs`' graphite DARK scheme — keep those three in sync). `SchemePalette`
-catalog = graphite (the XML mirror), ocean, violet, forest, ember, each with
-light + dark variants. DynamicColors is only registered at process start when
-the preference says so, so the wallpaper-vs-static switch needs a restart for
-**XML** screens (the on-screen hint says this); Compose reacts live. Two new
+`ThemePrefs`' graphite DARK scheme). **2026-11-22 palette overhaul (user picked
+a reference app's color system):** the hand-tuned five-table catalog is GONE —
+`ui/theme/Schemes.kt` now GENERATES every scheme from one seed color
+(`seedColorScheme`: lerp roles toward black/white; dark bases are near-black
+#0E0E11/#16161A so dark mode never glows) and post-passes `contrastScheme`
+(card tone filtered from primary + guaranteed WCAG ratios) over BOTH the seed
+and the wallpaper schemes. Catalog = seeds only (Violet #6750A4, Emerald
+#006C4C, Rose #984061, Amber #7A5900, Ocean #00639B; picker order);
+`SchemePalette(nameRes, seed)` computes light/dark lazily. The XML graphite
+mirror note is obsolete: no app screens are XML anymore. **Virtual-app launch
+splash color bridge:** Bcore can't see Compose, so `MainActivity` pushes
+`MaterialTheme.colorScheme` background/onBackground into
+`top.niunaijun.blackbox.app.LauncherStyle` (statics; same process — the splash
+activity has no `android:process`) on every scheme change; LauncherActivity
+paints window + status bar + inflated root + name ink with it (the root view's
+own `?android:attr/colorBackground` must be overridden AFTER setContentView —
+setting the content view's color alone is invisible). Device-verified: splash
+zemin #111016 / ink #E6E6EA match the live scheme. Same day: **host boot is
+quiet** — `WelcomeActivity` no longer shows the loader overlay (user decision:
+the loader belongs to VIRTUAL-app launches; it stays in MainActivity's
+launch-steps overlay and the GMS screen), it renders a plain scheme-colored
+panel instead; `theme_restart_hint` and the `welcome_step_*` strings deleted
+with their last users. DynamicColors is still only registered at process start
+when the preference says so (affects the XML splash fallback pre-push only);
+Compose reacts live. Two new
 screens: `view/appearance/AppearanceActivity` (reached from Settings →
 Appearance, the first preference) and `LoaderCatalogActivity`. `Loaders`
 (`ui/anim/`) replaces every `CircularProgressIndicator`: six Canvas loaders

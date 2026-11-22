@@ -6,11 +6,13 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
 import top.niunaijun.blackbox.BlackBoxCore
-import top.niunaijun.blackboxa.R
-import top.niunaijun.blackboxa.ui.anim.PhantomLoadingOverlay
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.InjectionUtil
 import top.niunaijun.blackboxa.view.list.ListViewModel
@@ -18,10 +20,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Cold-start splash (also the LAUNCH screen the user sees on every cold app
- * open). Renders through PhantomTheme + the user's chosen loader, so there is
- * no un-themed white/icon flash in either color mode. It waits for the
- * sandbox core services (addServiceAvailableCallback) with a timeout and a
- * minimum on-screen time, then hands over to MainActivity.
+ * open). Renders a plain panel in the current scheme's background color, so
+ * there is no un-themed white/icon flash in either color mode. It waits for
+ * the sandbox core services (addServiceAvailableCallback) with a timeout and
+ * a minimum on-screen time, then hands over to MainActivity.
+ *
+ * Deliberately NOT the loader screen anymore (2026-11-22, user decision):
+ * the chosen loader belongs to VIRTUAL-app launches — it stays in
+ * MainActivity's launch overlay (with the real step list) and in the GMS
+ * install screen. The host boot is quiet.
  *
  * The old implementation was a static windowBackground splash (green droid on
  * white) that jumped immediately — the white window stayed visible for the
@@ -41,14 +48,13 @@ class WelcomeActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val steps = mutableStateOf(listOf(getString(R.string.welcome_step_core)))
         setContent {
-            PhantomTheme { PhantomLoadingOverlay(steps = steps.value) }
+            PhantomTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            }
         }
 
         previewInstalledAppList()
-        steps.value =
-                listOf(getString(R.string.welcome_step_core), getString(R.string.welcome_step_apps))
 
         try {
             BlackBoxCore.get().addServiceAvailableCallback { jump() }

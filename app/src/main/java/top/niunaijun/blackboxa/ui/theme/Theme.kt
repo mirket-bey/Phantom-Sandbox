@@ -40,7 +40,13 @@ fun PhantomTheme(content: @Composable () -> Unit) {
 
     val colorScheme: ColorScheme =
             if (dynamic) {
-                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                // Wallpaper schemes get the same contrast post-pass the seed
+                // palettes are built with, so cards/inks behave identically
+                // either way.
+                val base =
+                        if (dark) dynamicDarkColorScheme(context)
+                        else dynamicLightColorScheme(context)
+                contrastScheme(base, dark)
             } else {
                 val palette = ThemePrefs.palette()
                 if (dark) palette.dark else palette.light

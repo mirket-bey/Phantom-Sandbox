@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -94,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.app.LauncherStyle
 import top.niunaijun.blackbox.fake.frameworks.BLocationManager
 import top.niunaijun.blackbox.fake.spoof.SpoofStore
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
@@ -330,6 +332,15 @@ private fun MainRoute(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // Keep the Bcore virtual-app launch splash in sync with the palette:
+    // that screen is XML inside the engine module and cannot read this
+    // ColorScheme, so the two key colors are pushed whenever the effective
+    // scheme changes (palette / wallpaper / night-mode all re-run this).
+    val scheme = MaterialTheme.colorScheme
+    LaunchedEffect(scheme) {
+        LauncherStyle.set(scheme.background.toArgb(), scheme.onBackground.toArgb())
+    }
 
     var userIds by remember { mutableStateOf(loadUserIds()) }
     val pageCount = userIds.size + 1 // the spare page hosts the next (not yet created) profile

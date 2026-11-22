@@ -97,7 +97,6 @@
     <string name="theme_dynamic_desc">Take the color scheme from your wallpaper (Android 12+)</string>
     <string name="theme_dynamic_unsupported">Requires Android 12 or newer</string>
     <string name="theme_palette_title">Base palette</string>
-    <string name="theme_restart_hint">Screens that are not rebuilt yet (XML) pick up color changes on next app start; dark mode applies immediately everywhere.</string>
     <string name="theme_loader_title">Loading animation</string>
     <string name="theme_loader_desc">Used whenever the sandbox core is busy (launch, install, refresh)</string>
     <string name="loader_ribbon">Ribbon wave</string>
@@ -108,8 +107,6 @@
     <string name="loader_bars">Breathing bars</string>
     <string name="search">Search</string>
     <string name="no_apps">No apps found</string>
-    <string name="welcome_step_core">Starting the sandbox core…</string>
-    <string name="welcome_step_apps">Preparing installed apps…</string>
 
     <!-- Ring-style scoped settings: app > profile > system defaults -->
     <string name="profile_settings">Profile settings</string>
@@ -126,9 +123,9 @@
     <string name="launch_step_identity">Applying profile identity…</string>
     <string name="launch_step_locale">Applying language &amp; region…</string>
     <string name="launch_step_start">Starting %s…</string>
-    <string name="palette_graphite">Graphite</string>
-    <string name="palette_ocean">Ocean</string>
     <string name="palette_violet">Violet</string>
-    <string name="palette_forest">Forest</string>
-    <string name="palette_ember">Ember</string>
+    <string name="palette_emerald">Emerald</string>
+    <string name="palette_rose">Rose</string>
+    <string name="palette_amber">Amber</string>
+    <string name="palette_ocean">Ocean</string>
 </resources>

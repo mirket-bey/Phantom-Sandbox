@@ -172,7 +172,12 @@ GMS screen had a real bug fixed: it never called `viewModel.getInstalledUser()`
 (list stayed empty) — added `LaunchedEffect(Unit)`. Housekeeping in the same
 pass: dead XML fully deleted — 16 orphan layouts (everything except
 `view_float_rocker`), `view/base/BaseActivity.kt` + `LoadingActivity.kt`, the
-four adapters + `SettingFragment`. Remaining afollestad MaterialDialogs: the
+four adapters + `SettingFragment`. (2026-11-26 follow-up: the four
+`res/menu/*.xml` went too — nothing inflates `R.menu.*` since the overflow
+became a Compose `DropdownMenu` — plus 14 zero-reference strings
+(`xp_setting`, `module_setting`, `hider`, …) from all three locale flavors;
+and the grid label pill switched to **surfaceVariant** to match `tonalCard`'s
+contrast-guaranteed card tone.) Remaining afollestad MaterialDialogs: the
 storage-permission gate and the remark/shortcut dialogs on main.
 Device status of this migration: compiles + packages clean (assembleDebug
 green), NOT yet re-verified on the phone.

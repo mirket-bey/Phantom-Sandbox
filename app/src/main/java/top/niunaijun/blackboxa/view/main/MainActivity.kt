@@ -1340,13 +1340,16 @@ private fun AppCell(
         Text(
                 app.name,
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier =
                         Modifier.widthIn(max = 88.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                // surfaceVariant = the contrast-guaranteed card tone
+                                // (see Modifier.tonalCard); this pill predates the switch.
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }

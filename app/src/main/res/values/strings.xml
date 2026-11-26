@@ -105,8 +105,9 @@
     <string name="defaults_settings">Default settings</string>
     <string name="defaults_header">These are the settings a profile (or an app inside it) falls back to when it has none of its own.</string>
     <string name="sandbox">Sandbox</string>
-    <string name="default_options">Default options</string>
+    <string name="user_defaults">User defaults</string>
     <string name="default_options_summary">Tunnel mode, fake location and the per-app location list</string>
+    <string name="diagnostics">Diagnostics</string>
     <string name="logs_summary">View and copy everything the app has logged</string>
     <string name="fake_location_apps_summary">Choose which apps get a fake location</string>
     <string name="set_location_here">Set location here</string>

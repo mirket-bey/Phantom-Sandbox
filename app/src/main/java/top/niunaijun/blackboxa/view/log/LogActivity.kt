@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
@@ -31,6 +30,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.ui.PhantomScaffold
+import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.toast
 
@@ -195,9 +196,10 @@ private fun LogScreen(onBack: () -> Unit) {
                             context.toast(R.string.logs_copied)
                         }
                 ) {
-                    // ContentCopy lives in icons-extended and we ship icons-core only:
-                    // the line-list glyph reads as copyable text.
-                    Icon(Icons.Default.List, contentDescription = stringResource(R.string.logs_copied))
+Icon(
+                            painter = painterResource(R.drawable.ic_content_copy),
+                            contentDescription = stringResource(R.string.logs_copied),
+                    )
                 }
                 IconButton(
                         onClick = {
@@ -220,7 +222,15 @@ private fun LogScreen(onBack: () -> Unit) {
                 }
             },
     ) { modifier ->
-        Box(modifier = modifier.fillMaxSize()) {
+        // The console reads from inside a rounded tonal panel now (2026-11-26,
+        // user ask) — same card language as the rest of the app; only the
+        // scroll lives inside it.
+        Box(
+                modifier =
+                        modifier.fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .tonalCard()
+        ) {
             if (text.isEmpty()) {
                 Text(
                         stringResource(R.string.logs_empty),
@@ -229,13 +239,18 @@ private fun LogScreen(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().padding(24.dp),
                 )
             } else {
-                Box(modifier = Modifier.fillMaxSize().verticalScroll(scroll)) {
+                Box(
+                        modifier =
+                                Modifier.fillMaxSize()
+                                        .verticalScroll(scroll)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
                     Text(
                             text,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             lineHeight = 14.sp,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

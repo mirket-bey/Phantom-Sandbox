@@ -160,7 +160,7 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                 }
             }
 
-    Shell(title = stringResource(R.string.default_options), onBack = onBack) {
+    Shell(title = stringResource(R.string.user_defaults), onBack = onBack) {
         Text(
                 stringResource(R.string.defaults_header),
                 style = MaterialTheme.typography.bodyMedium,

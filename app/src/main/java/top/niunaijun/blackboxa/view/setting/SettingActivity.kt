@@ -68,21 +68,17 @@ private fun SettingScreen(onBack: () -> Unit) {
         SectionHeader(stringResource(R.string.sandbox))
 
         SettingRow(
-                stringResource(R.string.default_options),
-                stringResource(R.string.default_options_summary),
-        ) {
-            ProfileSettingsActivity.start(context)
-        }
-
-        SettingRow(
                 stringResource(R.string.appearance),
                 stringResource(R.string.appearance_summary),
         ) {
             AppearanceActivity.start(context)
         }
 
-        SettingRow(stringResource(R.string.logs), stringResource(R.string.logs_summary)) {
-            LogActivity.start(context)
+        SettingRow(
+                stringResource(R.string.user_defaults),
+                stringResource(R.string.default_options_summary),
+        ) {
+            ProfileSettingsActivity.start(context)
         }
 
         if (BlackBoxCore.get().isSupportGms) {
@@ -123,6 +119,12 @@ private fun SettingScreen(onBack: () -> Unit) {
             flagSecure = on
             loader.invalidDisableFlagSecure(on)
             context.toast(R.string.restart_module)
+        }
+
+        SectionHeader(stringResource(R.string.diagnostics))
+
+        SettingRow(stringResource(R.string.logs), stringResource(R.string.logs_summary)) {
+            LogActivity.start(context)
         }
     }
 }

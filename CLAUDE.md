@@ -137,10 +137,14 @@ anymore" scare at 19:59 was **MIUI OneKeyClean** killing the app (`am_kill
 "randomly" vanishes.
 **2026-11-26 session (device-verified):** (a) *Menu slim-down (user ask):* the
 home 3-dot is only **Setting / Running apps / Open Source** now; everything
-global moved into Settings under a "Sandbox" header — **Default options** (the
-old defaults screen, retitled; now also holds the proxy-URL field for
-CUSTOM_PROXY — validated with `TunnelConfig.proxyUrlError` on save — and a
-"Fake Location" row opening the per-app list on User 0) and **Logs**.
+global moved into Settings under a "Sandbox" header — **User defaults** (the
+old defaults screen, retitled — sits FIRST under Appearance; now also holds
+the proxy-URL field for CUSTOM_PROXY — validated with
+`TunnelConfig.proxyUrlError` on save — and a "Fake Location" row opening the
+per-app list on User 0) and **Logs** (bottom of the screen, under its own
+"Diagnostics" header; the console text reads from a rounded tonal card, and
+its copy action uses a hand-vectored clipboard glyph since ContentCopy is
+icons-extended-only).
 `TunnelActivity` is orphaned (no entry; per-profile tunnel.json still honored
 by the engine). The dead upstream "Send Logs" settings row is GONE (its
 `BlackBoxCore.sendLogs` needs a Telegram chatId we never set — no-op that

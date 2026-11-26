@@ -53,6 +53,9 @@
         <activity
             android:name=".view.profile.ProfileSettingsActivity"
             android:exported="false" />
+        <activity
+            android:name=".view.log.LogActivity"
+            android:exported="false" />
 
         <activity
             android:name=".view.main.ShortcutActivity"

@@ -86,7 +86,12 @@ class FakeManagerActivity : ComponentActivity() {
 
                         viewModel.setPattern(userId, pkg, BLocationManager.OWN_MODE)
                         viewModel.setLocation(userId, pkg, BLocation(latitude, longitude))
-                        toast(getString(R.string.set_location, latitude.toString(), longitude.toString()))
+                        toast(
+                                getString(
+                                        R.string.set_location,
+                                        String.format(java.util.Locale.US, "%.4f, %.4f", latitude, longitude),
+                                )
+                        )
 
                         val region = CountryCatalog.forPoint(latitude, longitude)
                         if (region != null) {

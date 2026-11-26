@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -43,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
 import top.niunaijun.blackbox.entity.location.BLocation
 import top.niunaijun.blackbox.fake.frameworks.BLocationManager
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
@@ -54,6 +57,7 @@ import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.util.toast
+import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
 import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
 
 /**
@@ -131,6 +135,9 @@ private fun DefaultsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val initial = remember { TunnelDefaults.get() }
     var mode by remember { mutableStateOf(initial.mode) }
+    // Proxy URL now edited here too (the home 3-dot tunnel entry was removed —
+    // this screen is the one place that writes tunnel defaults).
+    var proxyUrl by remember { mutableStateOf(initial.customProxyUrl ?: "") }
     // null while the first binder query is in flight; summary falls back to
     // the "follow region" text until it lands.
     var defLoc by remember { mutableStateOf<BLocation?>(null) }
@@ -144,11 +151,16 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                     val lon = result.data!!.getDoubleExtra("longitude", 0.0)
                     BLocationManager.get().setDefaultLocation(ProfileSettingsActivity.SYSTEM_USER, BLocation(lat, lon))
                     defLoc = BLocation(lat, lon)
-                    context.toast(context.getString(R.string.set_location, lat.toString(), lon.toString()))
+                    context.toast(
+                            context.getString(
+                                    R.string.set_location,
+                                    String.format(java.util.Locale.US, "%.4f, %.4f", lat, lon),
+                            )
+                    )
                 }
             }
 
-    Shell(title = stringResource(R.string.defaults_settings), onBack = onBack) {
+    Shell(title = stringResource(R.string.default_options), onBack = onBack) {
         Text(
                 stringResource(R.string.defaults_header),
                 style = MaterialTheme.typography.bodyMedium,
@@ -164,17 +176,30 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                     stringResource(R.string.tunnel_custom_desc), mode) { mode = it }
         }
         if (mode == TunnelConfig.Mode.CUSTOM_PROXY) {
-            Text(
-                    stringResource(R.string.tunnel_custom_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp),
+            OutlinedTextField(
+                    value = proxyUrl,
+                    onValueChange = { proxyUrl = it },
+                    label = { Text(stringResource(R.string.tunnel_custom_url)) },
+                    placeholder = { Text(stringResource(R.string.tunnel_custom_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
         }
         Button(
                 onClick = {
+                    val trimmed = proxyUrl.trim()
+                    // Validate with the same parser the tunnel uses at start, so
+                    // the form can never accept a URL that only fails as a dead
+                    // bridge later.
+                    if (mode == TunnelConfig.Mode.CUSTOM_PROXY &&
+                                    TunnelConfig.proxyUrlError(trimmed) != null) {
+                        context.toast(R.string.tunnel_custom_hint)
+                        return@Button
+                    }
                     // Build on the stored defaults so invisible fields survive.
-                    if (TunnelDefaults.set(TunnelDefaults.get().withMode(mode))) {
+                    val next = TunnelDefaults.get().withMode(mode).withCustomProxyUrl(trimmed)
+                    if (TunnelDefaults.set(next)) {
                         context.toast(R.string.tunnel_saved)
                     }
                 },
@@ -184,9 +209,20 @@ private fun DefaultsScreen(onBack: () -> Unit) {
         }
 
         SectionHeader(stringResource(R.string.fake_location))
+        // The full per-app fake-location list (moved here from the home 3-dot).
+        // It is keyed by profile; opened on the first real profile (User 0).
+        SettingRow(
+                stringResource(R.string.fake_location),
+                stringResource(R.string.fake_location_apps_summary),
+        ) {
+            context.startActivity(
+                    Intent(context, FakeManagerActivity::class.java)
+                            .putExtra("userID", 0)
+            )
+        }
         SettingRow(
                 stringResource(R.string.default_fake_location),
-                defLoc?.let { String.format("%.4f, %.4f", it.latitude, it.longitude) }
+                defLoc?.let { String.format(java.util.Locale.US, "%.4f, %.4f", it.latitude, it.longitude) }
                         ?: stringResource(R.string.fake_location_follow_region),
         ) {
             mapLauncher.launch(Intent(context, FollowMyLocationOverlay::class.java))

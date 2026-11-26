@@ -7,7 +7,7 @@
     <string name="open_source_path">Open Source</string>
     <string name="fake_location">Fake Location</string>
     <string name="real_location">Real Location</string>
-    <string name="set_location">Set Fake Location Successfully:%s-%s</string>
+    <string name="set_location">Fake location set: %s</string>
     <string name="close_fake_location">Disable FakeLocation</string>
     <string name="close_app_fake_location">Disable FakeLocation for %s</string>
     <string name="close_fake_location_success">Disable FakeLocation for %s Successfully</string>
@@ -104,12 +104,25 @@
          location in the app long-press menu — this screen is only defaults). -->
     <string name="defaults_settings">Default settings</string>
     <string name="defaults_header">These are the settings a profile (or an app inside it) falls back to when it has none of its own.</string>
+    <string name="sandbox">Sandbox</string>
+    <string name="default_options">Default options</string>
+    <string name="default_options_summary">Tunnel mode, fake location and the per-app location list</string>
+    <string name="logs_summary">View and copy everything the app has logged</string>
+    <string name="fake_location_apps_summary">Choose which apps get a fake location</string>
+    <string name="set_location_here">Set location here</string>
+    <string name="fake_location_region_unsupported">Not in a supported region</string>
     <string name="default_fake_location">Default fake location</string>
     <string name="fake_location_follow_region">Follows the profile region</string>
     <string name="fake_location_follow_region_instead">Follow the profile region instead</string>
     <string name="fake_location_default_cleared">Back to following the profile region</string>
     <string name="app_fake_location">App fake location</string>
     <string name="use_real_location">Use real location</string>
+
+    <!-- In-app log console -->
+    <string name="logs">Logs</string>
+    <string name="logs_copied">Logs copied to clipboard</string>
+    <string name="logs_cleared">Log history cleared</string>
+    <string name="logs_empty">No log lines captured yet — new lines stream in while this page is open.</string>
     <string name="step_location">Setting fake location…</string>
 
     <string name="launch_step_tor">Bringing up the Tor tunnel…</string>

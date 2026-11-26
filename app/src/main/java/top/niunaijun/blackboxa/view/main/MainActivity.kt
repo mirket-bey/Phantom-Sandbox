@@ -118,12 +118,9 @@ import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.ShortcutUtil
 import top.niunaijun.blackboxa.util.toast
-import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
 import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
 import top.niunaijun.blackboxa.view.list.ListActivity
-import top.niunaijun.blackboxa.view.profile.ProfileSettingsActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
-import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
 
 /**
  * Home screen — profile pager (one page per virtual user + one spare page for
@@ -497,13 +494,10 @@ private fun MainRoute(
                                         expanded = overflowOpen,
                                         onDismissRequest = { overflowOpen = false },
                                 ) {
-                                    DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.running_apps)) },
-                                            onClick = {
-                                                overflowOpen = false
-                                                runningSheetOpen = true
-                                            },
-                                    )
+                                    // Slim 3-dot (2026-11-26, user ask): everything
+                                    // global moved into Settings (as "Default
+                                    // options" + "Logs"); the menu keeps only
+                                    // Settings / Running apps / Open Source.
                                     DropdownMenuItem(
                                             text = { Text(stringResource(R.string.setting)) },
                                             onClick = {
@@ -512,34 +506,10 @@ private fun MainRoute(
                                             },
                                     )
                                     DropdownMenuItem(
-                                            text = {
-                                                Text(stringResource(R.string.defaults_settings))
-                                            },
+                                            text = { Text(stringResource(R.string.running_apps)) },
                                             onClick = {
                                                 overflowOpen = false
-                                                ProfileSettingsActivity.start(context)
-                                            },
-                                    )
-                                    DropdownMenuItem(
-                                            text = {
-                                                Text(stringResource(R.string.fake_location))
-                                            },
-                                            onClick = {
-                                                overflowOpen = false
-                                                val intent =
-                                                        Intent(
-                                                                context,
-                                                                FakeManagerActivity::class.java,
-                                                        )
-                                                intent.putExtra("userID", currentUserId)
-                                                context.startActivity(intent)
-                                            },
-                                    )
-                                    DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.tunnel_mode)) },
-                                            onClick = {
-                                                overflowOpen = false
-                                                TunnelActivity.start(context, currentUserId)
+                                                runningSheetOpen = true
                                             },
                                     )
                                     DropdownMenuItem(
@@ -979,8 +949,7 @@ private fun AppsPage(
                         toast(
                                 context.getString(
                                         R.string.set_location,
-                                        lat.toString(),
-                                        lon.toString(),
+                                        String.format(java.util.Locale.US, "%.4f, %.4f", lat, lon),
                                 )
                         )
                         if (region != null) toast("Region of this profile: " + region.name)

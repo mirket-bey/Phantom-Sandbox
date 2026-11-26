@@ -24,6 +24,8 @@ import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.appearance.AppearanceActivity
 import top.niunaijun.blackboxa.view.gms.GmsManagerActivity
+import top.niunaijun.blackboxa.view.log.LogActivity
+import top.niunaijun.blackboxa.view.profile.ProfileSettingsActivity
 
 /**
  * Settings screen — Compose port of the old PreferenceFragmentCompat so the
@@ -57,16 +59,30 @@ private fun SettingScreen(onBack: () -> Unit) {
     var daemon by remember { mutableStateOf(loader.daemonEnable()) }
     var vpn by remember { mutableStateOf(loader.useVpnNetwork()) }
     var flagSecure by remember { mutableStateOf(loader.disableFlagSecure()) }
-    var sendingLogs by remember { mutableStateOf(false) }
 
     PhantomScaffold(title = stringResource(R.string.setting), onBack = onBack) {
-        SectionHeader(stringResource(R.string.other))
+        // 2026-11-26: the home 3-dot was slimmed to Settings / Running apps /
+        // Open Source, so the global config lives here now — "Default options"
+        // is the old defaults screen (tunnel defaults + default fake location +
+        // per-app fake location), and "Logs" is the in-app log console.
+        SectionHeader(stringResource(R.string.sandbox))
+
+        SettingRow(
+                stringResource(R.string.default_options),
+                stringResource(R.string.default_options_summary),
+        ) {
+            ProfileSettingsActivity.start(context)
+        }
 
         SettingRow(
                 stringResource(R.string.appearance),
                 stringResource(R.string.appearance_summary),
         ) {
             AppearanceActivity.start(context)
+        }
+
+        SettingRow(stringResource(R.string.logs), stringResource(R.string.logs_summary)) {
+            LogActivity.start(context)
         }
 
         if (BlackBoxCore.get().isSupportGms) {
@@ -107,30 +123,6 @@ private fun SettingScreen(onBack: () -> Unit) {
             flagSecure = on
             loader.invalidDisableFlagSecure(on)
             context.toast(R.string.restart_module)
-        }
-
-        SettingRow(
-                "Send Logs",
-                if (sendingLogs) "Sending… (check notifications)"
-                else "Upload debug logs to developer",
-        ) {
-            if (sendingLogs) return@SettingRow
-            sendingLogs = true
-            BlackBoxCore.get()
-                    .sendLogs(
-                            "Manual Log Upload from Settings",
-                            true,
-                            object : BlackBoxCore.LogSendListener {
-                                override fun onSuccess() {
-                                    sendingLogs = false
-                                }
-
-                                override fun onFailure(error: String?) {
-                                    sendingLogs = false
-                                }
-                            },
-                    )
-            toast("Sending logs... (Check notifications for status)")
         }
     }
 }

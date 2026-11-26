@@ -135,6 +135,30 @@ re-render (user-visible staleness). Test-harness note: an "app doesn't open
 anymore" scare at 19:59 was **MIUI OneKeyClean** killing the app (`am_kill
 ... OneKeyClean` in the events buffer) — check that first when the app
 "randomly" vanishes.
+**2026-11-26 session (device-verified):** (a) *Menu slim-down (user ask):* the
+home 3-dot is only **Setting / Running apps / Open Source** now; everything
+global moved into Settings under a "Sandbox" header — **Default options** (the
+old defaults screen, retitled; now also holds the proxy-URL field for
+CUSTOM_PROXY — validated with `TunnelConfig.proxyUrlError` on save — and a
+"Fake Location" row opening the per-app list on User 0) and **Logs**.
+`TunnelActivity` is orphaned (no entry; per-profile tunnel.json still honored
+by the engine). The dead upstream "Send Logs" settings row is GONE (its
+`BlackBoxCore.sendLogs` needs a Telegram chatId we never set — no-op that
+wedged the row on "Sending…"). (b) *Logs console* (`view/log/LogActivity`):
+`logcat -d -v year` drained incrementally (timestamp cursor in prefs) into
+`files/phantom-logs/captured.log`, capped 1 MB, shown in a 300 KB monospace
+tail — copy/refresh/clear actions, auto-follow only while already at the
+bottom. Every app uid's logs are visible (Android 7+ own-uid rule; all our
+processes share the host uid); MIUI buffer-swallow still outruns it.
+(c) *Map picker Google-style redesign:* `FollowMyLocationOverlay` is now
+drop-a-pin — fixed centre pin (vector `ic_phantom_pin`, tip = selection),
+`setMapListener` re-reads `boundingBox.center` on every pan/zoom, floating
+region+coordinates card (`CountryCatalog.forPoint` label, **Locale.US**
+formatting) with one "Set location here" button; tap-to-toast flow deleted.
+Coordinate readouts switched to `Locale.US` everywhere (Turkish locale was
+printing comma decimals). (d) Dead sweep: four orphan `res/menu/*.xml` +
+14 zero-reference strings deleted from all three locale flavors; the grid
+label pill moved to **surfaceVariant** to match `tonalCard`.
 Same day: **host boot is
 quiet** — `WelcomeActivity` no longer shows the loader overlay (user decision:
 the loader belongs to VIRTUAL-app launches; it stays in MainActivity's

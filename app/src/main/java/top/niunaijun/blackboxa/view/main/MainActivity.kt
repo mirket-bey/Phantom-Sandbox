@@ -121,6 +121,7 @@ import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
 import top.niunaijun.blackboxa.view.list.ListActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
+import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
 
 /**
  * Home screen — profile pager (one page per virtual user + one spare page for
@@ -1128,6 +1129,13 @@ private fun AppsPage(
                     }
                     toast(R.string.restart_module)
                 }
+            }
+            // Per-profile tunnel editor (2026-11-27): the global 3-dot lost its
+            // tunnel entry, so the profile's tunnel — Tor mode and its exit
+            // countries included — is reached from the app's own menu.
+            SheetAction(R.string.tunnel_mode) {
+                menuApp = null
+                TunnelActivity.start(context, userId)
             }
             SheetAction(R.string.app_shortcut) {
                 menuApp = null

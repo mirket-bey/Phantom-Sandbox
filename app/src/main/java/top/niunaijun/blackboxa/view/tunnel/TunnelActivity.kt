@@ -44,6 +44,7 @@ import top.niunaijun.blackbox.fake.spoof.TunnelStore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
+import top.niunaijun.blackboxa.ui.SettingRow
 import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.util.toast
 
@@ -91,6 +92,8 @@ private fun TunnelScreen(userId: Int, onBack: () -> Unit, onSaved: () -> Unit) {
     var mode by remember { mutableStateOf(initial.mode) }
     var url by remember { mutableStateOf(initial.customProxyUrl) }
     var urlError by remember { mutableStateOf<String?>(null) }
+    var exitSel by remember { mutableStateOf(initial.torExitCountries) }
+    var showExitPicker by remember { mutableStateOf(false) }
 
     PhantomStatusBar(MaterialTheme.colorScheme.primaryContainer)
     Scaffold(
@@ -178,6 +181,12 @@ private fun TunnelScreen(userId: Int, onBack: () -> Unit, onSaved: () -> Unit) {
                 }
             }
 
+            if (mode == TunnelConfig.Mode.TOR) {
+                SettingRow(stringResource(R.string.tor_exit_entry), torExitSummary(exitSel)) {
+                    showExitPicker = true
+                }
+            }
+
             Button(
                     onClick = {
                         val trimmed = url.trim()
@@ -197,6 +206,7 @@ private fun TunnelScreen(userId: Int, onBack: () -> Unit, onSaved: () -> Unit) {
                                                         trimmed
                                                 else ""
                                         )
+                                        .withTorExitCountries(exitSel)
                         if (TunnelStore.set(userId, cfg)) onSaved()
                         else toast(R.string.tunnel_save_failed)
                     },
@@ -204,6 +214,29 @@ private fun TunnelScreen(userId: Int, onBack: () -> Unit, onSaved: () -> Unit) {
             ) {
                 Text(stringResource(R.string.tunnel_save))
             }
+        }
+
+        if (showExitPicker) {
+            // "Nearest" anchor for THIS profile: its region's capital, falling
+            // back to the app's GB/London default persona.
+            val anchor = remember {
+                runCatching {
+                    top.niunaijun.blackbox.fake.spoof.CountryCatalog.get(
+                            top.niunaijun.blackbox.fake.spoof.SpoofStore.get(userId).countryId
+                                    ?: return@runCatching null
+                    )
+                }.getOrNull()
+            }
+            TorExitPickerDialog(
+                    selected = exitSel,
+                    anchorLat = anchor?.capitalLat ?: 51.5074,
+                    anchorLon = anchor?.capitalLon ?: -0.1278,
+                    onDismiss = { showExitPicker = false },
+                    onConfirm = {
+                        exitSel = it
+                        showExitPicker = false
+                    },
+            )
         }
     }
 }

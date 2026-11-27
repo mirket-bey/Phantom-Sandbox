@@ -59,6 +59,8 @@ import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
 import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
+import top.niunaijun.blackboxa.view.tunnel.TorExitPickerDialog
+import top.niunaijun.blackboxa.view.tunnel.torExitSummary
 
 /**
  * The system defaults screen — what a profile (or an app inside it) falls back
@@ -138,6 +140,9 @@ private fun DefaultsScreen(onBack: () -> Unit) {
     // Proxy URL now edited here too (the home 3-dot tunnel entry was removed —
     // this screen is the one place that writes tunnel defaults).
     var proxyUrl by remember { mutableStateOf(initial.customProxyUrl ?: "") }
+    // Where Tor circuits may exit (see TorExitPickerDialog); saved with the rest.
+    var exitSel by remember { mutableStateOf(initial.torExitCountries) }
+    var showExitPicker by remember { mutableStateOf(false) }
     // null while the first binder query is in flight; summary falls back to
     // the "follow region" text until it lands.
     var defLoc by remember { mutableStateOf<BLocation?>(null) }
@@ -199,6 +204,7 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                     }
                     // Build on the stored defaults so invisible fields survive.
                     val next = TunnelDefaults.get().withMode(mode).withCustomProxyUrl(trimmed)
+                            .withTorExitCountries(exitSel)
                     if (TunnelDefaults.set(next)) {
                         context.toast(R.string.tunnel_saved)
                     }
@@ -206,6 +212,13 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         ) {
             Text(stringResource(R.string.tunnel_save))
+        }
+
+        if (mode == TunnelConfig.Mode.TOR) {
+            SectionHeader(stringResource(R.string.tor_exit))
+            SettingRow(stringResource(R.string.tor_exit_entry), torExitSummary(exitSel)) {
+                showExitPicker = true
+            }
         }
 
         SectionHeader(stringResource(R.string.fake_location))
@@ -233,6 +246,21 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                 defLoc = null
                 context.toast(R.string.fake_location_default_cleared)
             }
+        }
+
+        if (showExitPicker) {
+            // "Nearest" anchor: the system default spot if set, else the app's
+            // GB/London default persona location (same default the map opens at).
+            TorExitPickerDialog(
+                    selected = exitSel,
+                    anchorLat = defLoc?.latitude ?: 51.5074,
+                    anchorLon = defLoc?.longitude ?: -0.1278,
+                    onDismiss = { showExitPicker = false },
+                    onConfirm = {
+                        exitSel = it
+                        showExitPicker = false
+                    },
+            )
         }
     }
 }

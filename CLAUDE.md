@@ -163,6 +163,25 @@ Coordinate readouts switched to `Locale.US` everywhere (Turkish locale was
 printing comma decimals). (d) Dead sweep: four orphan `res/menu/*.xml` +
 14 zero-reference strings deleted from all three locale flavors; the grid
 label pill moved to **surfaceVariant** to match `tonalCard`.
+**2026-11-27: per-profile Tor exit-country picker** (build-verified,
+device pass pending): `TunnelConfig` gained `torExitCountries` ("de,nl,us" /
+`@region` sentinel / "" = global pool; old tunnel.json files default to the
+field-verified `DEFAULT_TOR_EXIT` nl,de,us so upgrading changes nothing) —
+`TunnelManager.exitCountryFor` resolves `@region` and passes the list via the
+already-existing EXTRA_EXIT_COUNTRY; **PhantomTorService finally honors that
+extra** (normalizeExitList -> torrc `{cc}` + StrictNodes; the hardcoded
+constant is gone, it's only the no-intent fallback). The choice UI
+(`view/tunnel/`): `TorExitRepository` pulls the LIVE exit survey from the Tor
+Project's own Onionoo (6h cache; no shipped guess-lists per project rule) ->
+searchable checkbox list, top-3 by relay count as recommended chips, plus a
+"Nearest to my map location" quick-fill that resolves to explicit codes via
+`CountryCentroids.kt` (generated 2026-11-27 from Natural Earth 110m LABEL
+points — public-domain geography, sourced in the file header). Reached from
+User defaults (when TOR chosen) and from the app long-press menu's new
+"Network Tunnel" entry (`TunnelActivity` un-orphaned, gained the same exit
+row; anchors on the profile's region capital). Gotchas hit: XML apostrophes
+need `\'`; Kotlin `const` string concat needs the `+` LINE-FINAL (line-initial
+breaks parsing); Onionoo `fields=` has no `location` selector.
 Same day: **host boot is
 quiet** — `WelcomeActivity` no longer shows the loader overlay (user decision:
 the loader belongs to VIRTUAL-app launches; it stays in MainActivity's

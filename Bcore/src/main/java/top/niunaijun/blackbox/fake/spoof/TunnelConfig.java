@@ -25,27 +25,72 @@ public final class TunnelConfig {
     /** Proxy used in CUSTOM_PROXY mode: socks://, socks5://, http:// or https:// URL. */
     public final String customProxyUrl;
 
-    private TunnelConfig(Mode mode, int torMaxCircuits, String proxyListUrl, String customProxyUrl) {
+    /**
+     * Where Tor circuits are allowed to exit. Comma-separated lower-case ISO
+     * alpha-2 codes ("de,nl,us"), the sentinel "@region" (resolve to the
+     * profile's region country at tunnel start — the pre-2026-11-27 behavior),
+     * or "" = global pool (any exit, fastest). The list is RESOLVED at pick
+     * time in the UI (Onionoo answers "which countries actually have exits"),
+     * so the engine never needs a network to honor it.
+     */
+    public final String torExitCountries;
+    /** Sentinel for torExitCountries: exit in the profile's region country. */
+    public static final String EXIT_REGION_SENTINEL = "@region";
+    /**
+     * Ship default = the field-verified safe pool (2026-11-19: large, fast,
+     * excludes TR). Old tunnel.json files predate the field and land here, so
+     * upgrading never silently changes a working profile's exits.
+     */
+    public static final String DEFAULT_TOR_EXIT = "nl,de,us";
+
+    private TunnelConfig(Mode mode, int torMaxCircuits, String proxyListUrl, String customProxyUrl,
+                         String torExitCountries) {
         this.mode = mode;
         this.torMaxCircuits = torMaxCircuits;
         this.proxyListUrl = proxyListUrl;
         this.customProxyUrl = customProxyUrl;
+        this.torExitCountries = torExitCountries == null ? DEFAULT_TOR_EXIT : torExitCountries;
     }
 
     public static TunnelConfig defaultConfig() {
-        return new TunnelConfig(Mode.NONE, DEFAULT_TOR_MAX_CIRCUITS, DEFAULT_PROXY_LIST_URL, "");
+        return new TunnelConfig(Mode.NONE, DEFAULT_TOR_MAX_CIRCUITS, DEFAULT_PROXY_LIST_URL, "",
+                DEFAULT_TOR_EXIT);
     }
 
     public TunnelConfig withMode(Mode newMode) {
-        return new TunnelConfig(newMode, torMaxCircuits, proxyListUrl, customProxyUrl);
+        return new TunnelConfig(newMode, torMaxCircuits, proxyListUrl, customProxyUrl, torExitCountries);
     }
 
     public TunnelConfig withProxyListUrl(String url) {
-        return new TunnelConfig(mode, torMaxCircuits, url == null ? "" : url, customProxyUrl);
+        return new TunnelConfig(mode, torMaxCircuits, url == null ? "" : url, customProxyUrl, torExitCountries);
     }
 
     public TunnelConfig withCustomProxyUrl(String url) {
-        return new TunnelConfig(mode, torMaxCircuits, proxyListUrl, url == null ? "" : url);
+        return new TunnelConfig(mode, torMaxCircuits, proxyListUrl, url == null ? "" : url, torExitCountries);
+    }
+
+    public TunnelConfig withTorExitCountries(String codes) {
+        return new TunnelConfig(mode, torMaxCircuits, proxyListUrl, customProxyUrl,
+                codes == null ? "" : codes.trim().toLowerCase(java.util.Locale.US));
+    }
+
+    /**
+     * The torrc ExitNodes value for the raw "de,nl" style field: "{de},{nl}"
+     * (tor wants braced lower-case codes). "" stays "" (= global pool);
+     * the "@region" sentinel passes through — the caller resolves it.
+     */
+    public String torExitNodes() {
+        if (torExitCountries.isEmpty() || EXIT_REGION_SENTINEL.equals(torExitCountries)) {
+            return torExitCountries;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String cc : torExitCountries.split(",")) {
+            String t = cc.trim();
+            if (t.length() != 2) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append('{').append(t).append('}');
+        }
+        return sb.toString();
     }
 
     /**
@@ -71,6 +116,7 @@ public final class TunnelConfig {
         o.put("torMaxCircuits", torMaxCircuits);
         o.put("proxyListUrl", proxyListUrl);
         o.put("customProxyUrl", customProxyUrl);
+        o.put("torExitCountries", torExitCountries);
         return o;
     }
 
@@ -85,6 +131,7 @@ public final class TunnelConfig {
         if (circuits <= 0) circuits = DEFAULT_TOR_MAX_CIRCUITS;
         String proxyListUrl = o.optString("proxyListUrl", DEFAULT_PROXY_LIST_URL);
         String customProxyUrl = o.optString("customProxyUrl", "");
-        return new TunnelConfig(mode, circuits, proxyListUrl, customProxyUrl);
+        String torExit = o.optString("torExitCountries", DEFAULT_TOR_EXIT);
+        return new TunnelConfig(mode, circuits, proxyListUrl, customProxyUrl, torExit);
     }
 }

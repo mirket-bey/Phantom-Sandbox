@@ -259,11 +259,16 @@ public final class TunnelManager {
      */
     private static String exitCountryFor(int userId) {
         try {
-            String countryId = SpoofStore.get(userId).countryId;
-            return countryId == null ? "" : countryId;
+            String raw = TunnelStore.get(userId).torExitCountries;
+            if (TunnelConfig.EXIT_REGION_SENTINEL.equals(raw)) {
+                // Legacy behavior: exit in the profile's own region country.
+                String countryId = SpoofStore.get(userId).countryId;
+                return countryId == null ? "" : countryId;
+            }
+            return raw;
         } catch (Exception e) {
-            Log.w(TAG, "exit country lookup failed for userId=" + userId + ", leaving exit unpinned", e);
-            return "";
+            Log.w(TAG, "exit country lookup failed for userId=" + userId + ", using the safe pool", e);
+            return TunnelConfig.DEFAULT_TOR_EXIT;
         }
     }
 

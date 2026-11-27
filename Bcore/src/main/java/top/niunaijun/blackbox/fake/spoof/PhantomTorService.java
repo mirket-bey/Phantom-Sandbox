@@ -26,16 +26,30 @@ public class PhantomTorService extends Service {
     static final String EXTRA_EXIT_COUNTRY = "exit_country";
 
     /**
-     * Exit-country whitelist for ALL profiles (tor ExitNodes syntax, "" = global pool).
-     * History: per-profile region pinning was measured and abandoned 2026-11-18 — a
-     * single-country pool (US) is dominated by overloaded/flaky ASes (Quintex 204.8.96.x,
-     * Unredacted 23.191.x); with StrictNodes tor burned 15s per failing exit and page
-     * loads died after ~125s. The NL+DE+US trio keeps the pool large and fast while
-     * excluding the user's home-country exits (TR). Requires the geoip assets (extracted
-     * below whenever this is non-empty). Upgrade path: replace {cc} matching with a
-     * curated fingerprint list (stable+fast per country via Onionoo).
+     * The per-profile exit list arrives via {@link #EXTRA_EXIT_COUNTRY} (raw
+     * lower-case ISO codes, comma separated; "" = global pool) and is written
+     * into the torrc as-is ({@link #normalizeExitList}). The historic hardcoded
+     * "{nl},{de},{us}" now lives in {@link TunnelConfig#DEFAULT_TOR_EXIT} and is
+     * only the FALLBACK when no list was passed — the picker UI (User defaults /
+     * profile tunnel) is the owner of the choice. History: single-country pools
+     * measured 2026-11-18 were flaky (overloaded ASes, 15s StrictNodes churn per
+     * failing exit), which is why the safe default is a 3-country pool and the
+     * picker recommends multi-country pools.
      */
-    private static final String EXIT_COUNTRY_ALLOWLIST = "{nl},{de},{us}";
+
+    /** "de,nl" / "{de},{nl}" / null -> torrc form "{de},{nl}" ("" stays "" = global pool). */
+    static String normalizeExitList(String raw) {
+        if (raw == null) raw = TunnelConfig.DEFAULT_TOR_EXIT;
+        StringBuilder sb = new StringBuilder();
+        for (String cc : raw.split(",")) {
+            String t = cc.replace("{", "").replace("}", "").trim()
+                    .toLowerCase(java.util.Locale.US);
+            if (t.length() != 2) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append('{').append(t).append('}');
+        }
+        return sb.toString();
+    }
 
     private static final String TAG = "PhantomTorService";
 
@@ -165,7 +179,10 @@ public class PhantomTorService extends Service {
         // extract them beside the torrc each start (cheap, and always in sync with the
         // tor binary version we vendored).
         final File slotDir = dataDir.getParentFile();
-        boolean pinActive = !EXIT_COUNTRY_ALLOWLIST.isEmpty();
+        // "@region" is resolved by TunnelManager before the intent is sent; a
+        // stray sentinel here (old caller) filters down to "" = global pool.
+        final String exitList = normalizeExitList(exitCountry);
+        boolean pinActive = !exitList.isEmpty();
         // geoip databases are ONLY needed for country pinning; skip the 19 MB asset copy
         // (and the torrc GeoIPFile lines, which tor would otherwise warn about) otherwise.
         boolean geoipReady = !pinActive
@@ -196,10 +213,10 @@ public class PhantomTorService extends Service {
         // (observed on device). Better a visible random exit + breadcrumb than a hang.
         if (pinActive) {
             if (geoipReady) {
-                torrc.append("ExitNodes ").append(EXIT_COUNTRY_ALLOWLIST).append("\nStrictNodes 1\n");
+                torrc.append("ExitNodes ").append(exitList).append("\nStrictNodes 1\n");
             } else {
                 breadcrumb(logPath, "geoip extraction FAILED - exit allowlist "
-                        + EXIT_COUNTRY_ALLOWLIST + " skipped, tor will use global random exits");
+                        + exitList + " skipped, tor will use global random exits");
             }
         }
 

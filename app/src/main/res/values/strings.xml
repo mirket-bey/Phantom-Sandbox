@@ -126,6 +126,27 @@
     <string name="logs_empty">No log lines captured yet — new lines stream in while this page is open.</string>
     <string name="step_location">Setting fake location…</string>
 
+    <!-- Tor exit-country picker -->
+    <string name="tor_exit">Tor exit</string>
+    <string name="tor_exit_entry">Exit countries</string>
+    <string name="tor_exit_any">Any country</string>
+    <string name="tor_exit_any_desc">Largest, fastest pool — exit country not guaranteed</string>
+    <string name="tor_exit_safe">Safe pool (NL · DE · US)</string>
+    <string name="tor_exit_safe_desc">Field-verified fast trio, excludes home-country exits</string>
+    <string name="tor_exit_region">Follow the profile region</string>
+    <string name="tor_exit_region_desc">Exits in the profile\'s own country (smaller, slower pool)</string>
+    <string name="tor_exit_pick">Choose countries…</string>
+    <string name="tor_exit_pick_desc">Live survey from the Tor Project\'s Onionoo service</string>
+    <string name="tor_exit_title">Tor exit countries</string>
+    <string name="tor_exit_search">Search countries</string>
+    <string name="tor_exit_recommended">Top 3:</string>
+    <string name="tor_exit_near">Nearest to my map location</string>
+    <string name="tor_exit_loading">Loading the exit survey from Onionoo…</string>
+    <string name="tor_exit_fail">Could not reach Onionoo — check the connection and retry.</string>
+    <string name="tor_exit_retry">Retry</string>
+    <string name="tor_exit_apply">Apply (%1$d)</string>
+    <string name="tor_exit_count">%1$d exit relays</string>
+
     <string name="launch_step_tor">Bringing up the Tor tunnel…</string>
     <string name="launch_step_proxy">Connecting through your proxy…</string>
     <string name="launch_step_identity">Applying profile identity…</string>

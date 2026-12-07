@@ -157,4 +157,10 @@
     <string name="palette_rose">Rose</string>
     <string name="palette_amber">Amber</string>
     <string name="palette_ocean">Ocean</string>
+
+    <!-- First-run keep-alive setup -->
+    <string name="setup_title">Keep the sandbox alive</string>
+    <string name="setup_body">Battery optimization can stop the sandbox core in the background — an active Tor tunnel or fake location would die silently with it. Allow it below. On MIUI, also turn on Autostart for Phantom Sandbox in the Security Center app.</string>
+    <string name="setup_battery">Ignore battery optimization</string>
+    <string name="setup_later">Not now</string>
 </resources>

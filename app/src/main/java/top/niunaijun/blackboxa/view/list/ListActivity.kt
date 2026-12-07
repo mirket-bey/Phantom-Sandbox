@@ -195,7 +195,7 @@ private fun AppPickRow(app: InstalledAppBean, onClick: () -> Unit) {
     Row(
             modifier =
                     Modifier.fillMaxWidth()
-                            .padding(vertical = 3.dp)
+                            .padding(vertical = 4.dp)
                             .clickable(onClick = onClick)
                             .tonalCard()
                             .padding(12.dp),

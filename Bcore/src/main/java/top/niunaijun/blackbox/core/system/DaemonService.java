@@ -19,9 +19,14 @@ import top.niunaijun.blackbox.utils.compat.BuildCompat;
 public class DaemonService extends Service {
     public static final String TAG = "DaemonService";
     private static final int NOTIFY_ID = BlackBoxCore.getHostPkg().hashCode();
-    private static final String CHANNEL_ID = "blackbox_daemon_channel";
-    private static final String CHANNEL_NAME = "BlackBox Daemon Service";
-    private static final String CHANNEL_DESCRIPTION = "Keeps BlackBox core services running";
+    // 2026-11-28 rebrand: new channel ID on purpose — Android caches a channel's
+    // display name at creation, so renaming the constants alone would leave the
+    // old "BlackBox" wording on every installed device. The legacy channel is
+    // deleted below so the stale entry does not linger in system settings.
+    private static final String CHANNEL_ID = "phantom_daemon_channel";
+    private static final String LEGACY_CHANNEL_ID = "blackbox_daemon_channel";
+    private static final String CHANNEL_NAME = "Phantom Sandbox";
+    private static final String CHANNEL_DESCRIPTION = "Keeps Phantom Sandbox core services running";
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -88,6 +93,10 @@ public class DaemonService extends Service {
                 
                 NotificationManager notificationManager = getSystemService(NotificationManager.class);
                 if (notificationManager != null) {
+                    try {
+                        notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ID);
+                    } catch (Exception ignored) {
+                    }
                     notificationManager.createNotificationChannel(channel);
                     Log.d(TAG, "Notification channel created successfully");
                 }
@@ -119,7 +128,7 @@ public class DaemonService extends Service {
     private Notification createNotification() {
         try {
             NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("BlackBox Core")
+                .setContentTitle("Phantom Sandbox")
                 .setContentText("Core services are running")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setPriority(NotificationCompat.PRIORITY_LOW)

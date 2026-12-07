@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -51,6 +49,7 @@ import top.niunaijun.blackbox.fake.frameworks.BLocationManager
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
 import top.niunaijun.blackbox.fake.spoof.TunnelDefaults
 import top.niunaijun.blackboxa.R
+import top.niunaijun.blackboxa.ui.ModeCard
 import top.niunaijun.blackboxa.ui.SectionHeader
 import top.niunaijun.blackboxa.ui.SettingRow
 import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
@@ -124,7 +123,7 @@ private fun Shell(title: String, onBack: () -> Unit, content: @Composable (Modif
                                 .padding(insets)
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             content(Modifier)
             Spacer(Modifier.size(24.dp))
@@ -172,13 +171,21 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         SectionHeader(stringResource(R.string.tunnel_mode))
-        Column(modifier = Modifier.selectableGroup()) {
-            ModeRow(TunnelConfig.Mode.NONE, stringResource(R.string.tunnel_direct),
-                    stringResource(R.string.tunnel_direct_desc), mode) { mode = it }
-            ModeRow(TunnelConfig.Mode.TOR, stringResource(R.string.tunnel_tor),
-                    stringResource(R.string.tunnel_tor_desc), mode) { mode = it }
-            ModeRow(TunnelConfig.Mode.CUSTOM_PROXY, stringResource(R.string.tunnel_custom),
-                    stringResource(R.string.tunnel_custom_desc), mode) { mode = it }
+        // The inner group Column breaks the parent's spacedBy chain — cards
+        // stacked here need their own gap or they touch (2026-11-28 polish).
+        Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ModeCard(mode == TunnelConfig.Mode.NONE,
+                    stringResource(R.string.tunnel_direct),
+                    stringResource(R.string.tunnel_direct_desc)) { mode = TunnelConfig.Mode.NONE }
+            ModeCard(mode == TunnelConfig.Mode.TOR,
+                    stringResource(R.string.tunnel_tor),
+                    stringResource(R.string.tunnel_tor_desc)) { mode = TunnelConfig.Mode.TOR }
+            ModeCard(mode == TunnelConfig.Mode.CUSTOM_PROXY,
+                    stringResource(R.string.tunnel_custom),
+                    stringResource(R.string.tunnel_custom_desc)) { mode = TunnelConfig.Mode.CUSTOM_PROXY }
         }
         if (mode == TunnelConfig.Mode.CUSTOM_PROXY) {
             OutlinedTextField(
@@ -266,31 +273,3 @@ private fun DefaultsScreen(onBack: () -> Unit) {
 }
 
 
-@Composable
-private fun ModeRow(
-        value: TunnelConfig.Mode,
-        title: String,
-        description: String,
-        selected: TunnelConfig.Mode,
-        onSelect: (TunnelConfig.Mode) -> Unit,
-) {
-    Row(
-            modifier =
-                    Modifier.fillMaxWidth()
-                            .selectable(selected = value == selected, onClick = { onSelect(value) })
-                            .tonalCard()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Top,
-    ) {
-        RadioButton(selected = value == selected, onClick = null)
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                    description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}

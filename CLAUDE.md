@@ -163,6 +163,32 @@ Coordinate readouts switched to `Locale.US` everywhere (Turkish locale was
 printing comma decimals). (d) Dead sweep: four orphan `res/menu/*.xml` +
 14 zero-reference strings deleted from all three locale flavors; the grid
 label pill moved to **surfaceVariant** to match `tonalCard`.
+**2026-12-07: pre-release hardening pass** (device-verified): (a) *card-spacing
+law* — no tonal card may touch another anywhere (PhantomScaffold lists 2dp->8dp,
+the selectableGroup Columns had ZERO gap since the parent's spacedBy does not
+cross into them, list rows 3->4dp); (b) *notification rebrand*: DaemonService's
+channel/title finally says Phantom Sandbox (new channel ID + deleteNotification-
+Channel of the legacy one — Android caches channel names at creation), plus the
+two other BlackBox notification titles and zh strings; (c) *first-run battery
+gate* in MainActivity: while `isIgnoringBatteryOptimizations` is false and the
+user hasn't declined, a spec-shaped dialog (m3-expressive skill installed at
+~/.claude/skills: icon => center-aligned dialog, max TWO actions — the MIUI
+autostart pointer moved to body text, stacked confirm-above-dismiss) opens the
+system grant dialog; (d) *battery watchdog* in TunnelManager.heartbeatTick:
+tunnels engaged + exemption revoked => persistent "Battery optimization is on"
+notification (tap re-opens the grant screen), auto-cancelled on the next 5s tick
+once restored — MIUI can silently unfriend the tunnel otherwise; (e) *ModeCard
+unification*: TunnelActivity and ProfileSettings had diverged private copies of
+the radio card (one used a padding(top=10) fudge that made titles look like they
+slid down) — both now call the shared ui/ModeCard (radio+label center-aligned,
+spec input.md). Tor exit picker end-to-end verified on device: live Onionoo
+survey cached, search, top-3 chips, "nearest" quick-fill, Apply->Save writes
+`torExitCountries`, torrc gets `ExitNodes {de},{se}`/`StrictNodes 1` and tor
+really circuits DE/SE exits. GOTCHA: on MIUI ACTION_REQUEST_IGNORE_BATTERY_-
+OPTIMIZATIONS can open a CHOOSER ("Pil ayrıntıları") whose "Kısıtlama yok" does
+NOT populate the doze whitelist — trust `dumpsys deviceidle whitelist`, not the
+MIUI screen. Device etiquette: ask before taking the screen; verify
+mCurrentFocus before tapping chains.
 **2026-11-27: per-profile Tor exit-country picker** (build-verified,
 device pass pending): `TunnelConfig` gained `torExitCountries` ("de,nl,us" /
 `@region` sentinel / "" = global pool; old tunnel.json files default to the

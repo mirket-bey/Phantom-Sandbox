@@ -266,7 +266,7 @@ private fun ModeRadio(title: String, desc: String, selected: Boolean, onSelect: 
                     Modifier.fillMaxWidth()
                             .selectable(selected = selected, onClick = onSelect)
                             .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null)
         Spacer(Modifier.size(8.dp))

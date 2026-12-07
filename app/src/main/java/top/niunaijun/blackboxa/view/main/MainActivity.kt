@@ -1,6 +1,8 @@
 package top.niunaijun.blackboxa.view.main
 
 import android.content.Context
+import android.os.PowerManager
+import android.provider.Settings
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,6 +85,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -360,6 +364,18 @@ private fun MainRoute(
     var launchTitle by remember { mutableStateOf("") }
     var launchDone by remember { mutableStateOf(false) }
     var runningSheetOpen by remember { mutableStateOf(false) }
+    // First-run keep-alive gate (2026-11-28, pre-release): MIUI/doze killing
+    // the core mid-tunnel is the loudest failure this app can have (documented
+    // ":black died screen-off" orphan incidents), so early launches ask for the
+    // battery-optimization exemption and point at MIUI autostart. A decline is
+    // remembered; a real exemption always clears the prompt.
+    val setupPrefs = remember { context.getSharedPreferences("PhantomSetup", Context.MODE_PRIVATE) }
+    var setupPrompt by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val exempt = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+        setupPrompt = !exempt && !setupPrefs.getBoolean("declined", false)
+    }
     // The binder launch call returns in milliseconds while the profile setup
     // (tunnel, identity, locale hooks) keeps running, and the virtual app's
     // own window may take 30s+ (Gecko over Tor). With the icon splash switched
@@ -610,6 +626,76 @@ private fun MainRoute(
                 userIds = userIds.toList(),
                 onDismiss = { runningSheetOpen = false },
                 onChanged = { refreshSoon() },
+        )
+    }
+
+    if (setupPrompt) {
+        // Shaped by the m3-expressive dialog spec: an icon centers the whole
+        // dialog (icon/title/body/actions center-aligned), actions are capped at
+        // TWO (confirm + dismiss — a third action is an explicit anti-pattern,
+        // so the MIUI autostart pointer lives in the body text instead), and
+        // stacked buttons put the confirming action above the dismissive one.
+        AlertDialog(
+                onDismissRequest = {
+                    setupPrompt = false
+                    setupPrefs.edit().putBoolean("declined", true).apply()
+                },
+                icon = {
+                    Icon(
+                            painterResource(R.drawable.ic_setup_battery),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                title = {
+                    Text(
+                            stringResource(R.string.setup_title),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                text = {
+                    Text(
+                            stringResource(R.string.setup_body),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        TextButton(
+                                onClick = {
+                                    setupPrompt = false
+                                    // The system's own "ignore optimization" dialog —
+                                    // we never toggle it silently.
+                                    runCatching {
+                                        context.startActivity(
+                                                Intent(
+                                                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                        Uri.parse("package:" + context.packageName),
+                                                )
+                                        )
+                                    }
+                                }
+                        ) {
+                            Text(stringResource(R.string.setup_battery))
+                        }
+                        Spacer(Modifier.size(8.dp)) // spec: padding between buttons
+                        TextButton(
+                                onClick = {
+                                    setupPrompt = false
+                                    setupPrefs.edit().putBoolean("declined", true).apply()
+                                }
+                        ) {
+                            Text(
+                                    stringResource(R.string.setup_later),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
         )
     }
 

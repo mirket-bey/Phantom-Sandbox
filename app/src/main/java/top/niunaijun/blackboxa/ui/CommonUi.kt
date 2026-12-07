@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -101,7 +103,9 @@ fun PhantomScaffold(
                             .padding(horizontal = 20.dp, vertical = 8.dp)
         }
         if (scroll) {
-            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // 8.dp gap between tonal cards: rounded 16dp corners at 2dp read as one
+            // stuck blob (user call 2026-11-28 — no card stack may touch anywhere).
+            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 content(Modifier)
                 Spacer(Modifier.size(24.dp))
             }
@@ -193,6 +197,42 @@ fun SwitchRow(
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * Radio-select tonal card (tunnel modes etc.) — the ONE component for every
+ * "pick one of N" card list (2026-12-07): per the m3-expressive input spec the
+ * radio control and its label group are CENTER-aligned in the row (the old
+ * per-screen copies used a Top alignment + a `padding(top=10)` fudge that made
+ * titles look like they slid down next to the circle), and the row keeps the
+ * 48dp minimum target. Both tunnel screens call this so they match exactly.
+ */
+@Composable
+fun ModeCard(
+        selected: Boolean,
+        title: String,
+        description: String,
+        onClick: () -> Unit,
+) {
+    Row(
+            modifier =
+                    Modifier.fillMaxWidth()
+                            .selectable(selected = selected, onClick = onClick)
+                            .tonalCard()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

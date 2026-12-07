@@ -97,13 +97,15 @@ private fun AppearanceScreen(onBack: () -> Unit) {
                             ThemePrefs.MODE_LIGHT to R.string.theme_light,
                             ThemePrefs.MODE_DARK to R.string.theme_dark,
                     )
-            Column(modifier = Modifier.selectableGroup()) {
+            Column(
+                    modifier = Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 modes.forEach { (value, labelRes) ->
                     Row(
                             modifier =
                                     Modifier.fillMaxWidth()
-                                            .padding(vertical = 2.dp)
-                                            .selectable(
+                                                            .selectable(
                                                     selected = mode == value,
                                                     onClick = { ThemePrefs.setMode(value) },
                                             )
@@ -236,7 +238,6 @@ private fun PaletteRow(
     Row(
             modifier =
                     Modifier.fillMaxWidth()
-                            .padding(vertical = 3.dp)
                             .clickable(onClick = onSelect)
                             .tonalCard()
                             .padding(horizontal = 12.dp, vertical = 10.dp),

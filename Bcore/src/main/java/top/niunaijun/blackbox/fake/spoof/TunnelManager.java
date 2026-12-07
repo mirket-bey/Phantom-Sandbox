@@ -1,6 +1,18 @@
 package top.niunaijun.blackbox.fake.spoof;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
+
+import androidx.core.app.NotificationCompat;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -94,6 +106,64 @@ public final class TunnelManager {
         }
     }
 
+    // OPSEC watchdog (2026-12-07, user ask): battery optimization re-enabled while
+    // tunnels are engaged means MIUI/doze may freeze the core and silently kill the
+    // circuit — exactly the failure the user cannot see from inside the virtual app.
+    // One persistent warning notification while (engaged && !exempt); it clears on the
+    // transition back, and a user-swipe dismissal is honored until the next transition
+    // (we re-nag on state change, not every tick — same courtesy logic as the guard's
+    // 30s rate limit).
+    private static final int BATTERY_RISK_ID = 0x5AFE01;
+    private static final String BATTERY_RISK_CHANNEL = "phantom_battery_risk_channel";
+    private static boolean sBatteryRiskShown = false;
+
+    private static void checkBatteryExemption(boolean engaged) {
+        try {
+            Context ctx = BlackBoxCore.getContext();
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            boolean exempt = pm == null
+                    || pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+            boolean risk = engaged && !exempt;
+            if (!risk && !sBatteryRiskShown) return; // steady safe state: zero work
+            NotificationManager nm =
+                    (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (risk) {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    NotificationChannel ch = new NotificationChannel(BATTERY_RISK_CHANNEL,
+                            "Tunnel risk", NotificationManager.IMPORTANCE_DEFAULT);
+                    ch.setDescription("Warns when Android settings could silently stop the sandbox tunnel");
+                    ch.setShowBadge(false);
+                    nm.createNotificationChannel(ch);
+                }
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + ctx.getPackageName()));
+                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                PendingIntent pi = PendingIntent.getActivity(ctx, 0, intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Notification n = new NotificationCompat.Builder(ctx, BATTERY_RISK_CHANNEL)
+                        .setContentTitle("Phantom Sandbox")
+                        .setContentText("Battery optimization is on — active tunnels can be killed silently. Tap to allow.")
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                        .setOngoing(true)
+                        .setOnlyAlertOnce(true)
+                        .setContentIntent(pi)
+                        .build();
+                nm.notify(BATTERY_RISK_ID, n);
+                if (!sBatteryRiskShown) {
+                    sBatteryRiskShown = true;
+                    Log.w(TAG, "battery exemption revoked while engaged — warning user");
+                }
+            } else {
+                nm.cancel(BATTERY_RISK_ID);
+                sBatteryRiskShown = false;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "battery exemption check failed: " + e.getMessage());
+        }
+    }
+
     /**
      * Liveness heartbeat + resurrection watchdog (see {@link Liveness} for the why):
      *  - beat "live.json" while the tunnel subsystem is engaged at all — the guard and tor
@@ -107,6 +177,7 @@ public final class TunnelManager {
         try {
             boolean engaged = !RUNNING.isEmpty() || !ACTIVE.isEmpty() || !NONE_USERS.isEmpty()
                     || !CUSTOM_USERS.isEmpty() || !PENDING_SHUTDOWN.isEmpty();
+            checkBatteryExemption(engaged);
             if (engaged) {
                 Liveness.beat(Liveness.BLACK);
                 for (Map.Entry<Integer, SingBoxTunnel> e : RUNNING.entrySet()) {

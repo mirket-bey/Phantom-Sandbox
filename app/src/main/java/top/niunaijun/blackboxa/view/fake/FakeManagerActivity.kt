@@ -273,7 +273,7 @@ private fun FakeLocationRow(
     Row(
             modifier =
                     Modifier.fillMaxWidth()
-                            .padding(vertical = 3.dp)
+                            .padding(vertical = 4.dp)
                             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                             .tonalCard()
                             .padding(12.dp),

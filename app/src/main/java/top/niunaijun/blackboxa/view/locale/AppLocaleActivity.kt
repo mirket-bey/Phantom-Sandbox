@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -187,14 +190,18 @@ private fun AppLocaleScreen(userId: Int, onBack: () -> Unit) {
         }
     }
 
-    // Edit sheet: which field to change first — plain rows, pickers are the dialogs below.
+    // Edit sheet: which field to change first — cards, not bare rows (cover law);
+    // pickers are the dialogs below.
     editTarget?.let { row ->
         val entry = overrides[row.pkg]
         AlertDialog(
                 onDismissRequest = { editTarget = null },
+                // Base surface for the same reason as OptionPickerDialog: the card tone
+                // is only contrast-guaranteed against surface in our generated schemes.
+                containerColor = MaterialTheme.colorScheme.surface,
                 title = { Text(row.name) },
                 text = {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LocaleFieldRow(
                                 stringResource(R.string.locale_region),
                                 regionLabel(
@@ -252,12 +259,18 @@ private fun AppLocaleScreen(userId: Int, onBack: () -> Unit) {
     }
 }
 
-/** One "Field — current value" row inside the per-app edit dialog. */
+/**
+ * One "Field — current value" card row inside the per-app edit dialog. Tonal cover +
+ * chevron, same idiom as SettingRow (nothing clickable sits bare on a surface).
+ */
 @Composable
 private fun LocaleFieldRow(title: String, value: String, onClick: () -> Unit) {
     Row(
             modifier =
-                    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+                    Modifier.fillMaxWidth()
+                            .clickable(onClick = onClick)
+                            .inDialogCard()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -268,5 +281,10 @@ private fun LocaleFieldRow(title: String, value: String, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

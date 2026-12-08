@@ -109,6 +109,7 @@ import top.niunaijun.blackbox.app.LauncherStyle
 import top.niunaijun.blackbox.entity.location.BLocation
 import top.niunaijun.blackbox.fake.frameworks.BLocationManager
 import top.niunaijun.blackbox.fake.spoof.CountryCatalog
+import top.niunaijun.blackbox.fake.spoof.LocaleDefaults
 import top.niunaijun.blackbox.fake.spoof.SpoofStore
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
 import top.niunaijun.blackbox.fake.spoof.TunnelStore
@@ -125,6 +126,7 @@ import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
 import top.niunaijun.blackboxa.view.list.ListActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
+import top.niunaijun.blackboxa.view.locale.LocaleActivity
 import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
 
 /**
@@ -954,8 +956,10 @@ private suspend fun launchStepsFor(
     }
     try {
         steps.add(context.getString(R.string.launch_step_identity))
+        // Locale spoof fires if ANY cascade ring provides a region: app overrides are
+        // invisible here (per-package), so profile + system default decide the step.
         val cfg = SpoofStore.get(userId)
-        if (cfg.prefLanguage.isNotEmpty() || cfg.countryId.isNotEmpty()) {
+        if (cfg.countryId.isNotEmpty() || LocaleDefaults.get().countryId.isNotEmpty()) {
             steps.add(context.getString(R.string.launch_step_locale))
         }
     } catch (e: Exception) {
@@ -1222,6 +1226,12 @@ private fun AppsPage(
             SheetAction(R.string.tunnel_mode) {
                 menuApp = null
                 TunnelActivity.start(context, userId)
+            }
+            // Per-profile language & region (2026-12-08): the locale ring of the
+            // cascade — same file the map picks write (spoof.json).
+            SheetAction(R.string.locale_section) {
+                menuApp = null
+                LocaleActivity.start(context, userId)
             }
             SheetAction(R.string.app_shortcut) {
                 menuApp = null

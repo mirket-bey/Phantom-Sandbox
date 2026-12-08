@@ -158,6 +158,26 @@
     <string name="palette_amber">Amber</string>
     <string name="palette_ocean">Ocean</string>
 
+    <!-- Language & region cascade: per-app override > profile > system default
+         (engine rings: AppLocaleStore > spoof.json > locale-defaults.json) -->
+    <string name="locale_section">Language &amp; region</string>
+    <string name="locale_this_profile">This profile</string>
+    <string name="locale_header">What sandboxed apps see as their language and region. An app-specific override wins over the profile, the profile wins over the system default. Changes apply on an app\'s next cold start.</string>
+    <string name="locale_region">Region</string>
+    <string name="locale_language">Language</string>
+    <string name="locale_default_region">Default region</string>
+    <string name="locale_default_language">Default language</string>
+    <string name="locale_follow_default">Follow the system default</string>
+    <string name="locale_follow_profile">Profile\'s settings</string>
+    <string name="locale_no_region_default">No default — apps keep the real region</string>
+    <string name="locale_no_lang_default">No default — English</string>
+    <string name="locale_applied">Saved. Applies to apps on their next start.</string>
+    <string name="locale_region_set">Region of this profile: %s</string>
+    <string name="locale_map_unsupported">This area is not supported yet, the region stays as it is</string>
+    <string name="locale_map">Choose on map…</string>
+    <string name="apps_locale">App language &amp; region</string>
+    <string name="apps_locale_summary">Choose which apps override their profile</string>
+
     <!-- First-run keep-alive setup -->
     <string name="setup_title">Keep the sandbox alive</string>
     <string name="setup_body">Battery optimization can stop the sandbox core in the background — an active Tor tunnel or fake location would die silently with it. Allow it below. On MIUI, also turn on Autostart for Phantom Sandbox in the Security Center app.</string>

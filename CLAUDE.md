@@ -262,6 +262,25 @@ the grid momentarily dropped the stopped app's icon right after Stop —
 recovered on next resume (the known transient `:black` binder query, pre-dates
 Compose; NOT a grid bug).
 
+**2026-12-08: language/region cascade UI** (build-green; device pass when the phone
+returns): the LocaleSpoofer hook now resolves through a three-ring cascade mirroring the
+tunnel/location rings — per-app override (`AppLocaleStore` → `app-locale.json` in the
+profile dir) > profile choice (spoof.json) > system default (`LocaleDefaults` →
+`system/locale-defaults.json`) > built-in (real region when nobody chose a country,
+English when nobody chose a language — the real device language never leaks).
+`SpoofConfig` v7: `prefLanguage` "" = inherit (v6's auto-filled "en" migrates away);
+`spoofLocale()` replaced by static `localeFor(language, countryId)`; new
+`SpoofStore.setLanguage`. mcc/mnc still follow ONLY the profile identity carrier — a
+per-app region override changes the visible locale, not the telephony layer
+(TODO: cross-layer match per app). UI: User defaults gains a "Language & region"
+section (default region/language rows + "App language & region" app list →
+`view/locale/AppLocaleActivity`), the long-press sheet gains "Language & region" →
+`view/locale/LocaleActivity` (region via catalog list or the map picker — same
+`CountryCatalog.forPoint` flow as fake-location; language list is curated BCP-47
+subtags in `LanguageCatalog`), all sharing `OptionPickerDialog` (tap-to-select, single
+Cancel action per m3-expressive). Same pass: LocaleSpoofer's TEMP `dumpLocaleSnapshot`
+probe removed (release cleanup promised in the LocaleSpoofer section above).
+
 **Hard product boundary, never relax this:** region/country selection is a
 privacy/testing feature (per-profile SIM, time zone, language, fake location).
 It must never be designed, marketed, or coded around bypassing age

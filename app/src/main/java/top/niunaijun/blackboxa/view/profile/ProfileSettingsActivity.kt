@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,8 +45,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.KeyboardType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import top.niunaijun.blackbox.entity.location.BLocation
 import top.niunaijun.blackbox.fake.frameworks.BLocationManager
+import top.niunaijun.blackbox.fake.spoof.LocaleDefaults
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
 import top.niunaijun.blackbox.fake.spoof.TunnelDefaults
 import top.niunaijun.blackboxa.R
@@ -58,6 +62,11 @@ import top.niunaijun.blackboxa.ui.tonalCard
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
 import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
+import top.niunaijun.blackboxa.view.locale.AppLocaleActivity
+import top.niunaijun.blackboxa.view.locale.LanguageCatalog
+import top.niunaijun.blackboxa.view.locale.OptionPickerDialog
+import top.niunaijun.blackboxa.view.locale.regionOptions
+import top.niunaijun.blackboxa.view.locale.regionLabel
 import top.niunaijun.blackboxa.view.tunnel.TorExitPickerDialog
 import top.niunaijun.blackboxa.view.tunnel.torExitSummary
 
@@ -145,6 +154,12 @@ private fun DefaultsScreen(onBack: () -> Unit) {
     // null while the first binder query is in flight; summary falls back to
     // the "follow region" text until it lands.
     var defLoc by remember { mutableStateOf<BLocation?>(null) }
+    // System-wide language/region defaults (outermost cascade ring; LocaleDefaults).
+    val scope = rememberCoroutineScope()
+    var defCountry by remember { mutableStateOf(LocaleDefaults.get().countryId) }
+    var defLanguage by remember { mutableStateOf(LocaleDefaults.get().language) }
+    var pickDefRegion by remember { mutableStateOf(false) }
+    var pickDefLanguage by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { defLoc = BLocationManager.get().getDefaultLocation(ProfileSettingsActivity.SYSTEM_USER) }
 
     val mapLauncher =
@@ -255,6 +270,33 @@ private fun DefaultsScreen(onBack: () -> Unit) {
             }
         }
 
+        // Language & region (2026-12-08): the outermost ring — profiles that leave a
+        // field unset inherit these, apps inherit their profile. Rows save immediately,
+        // like the fake-location rows above.
+        SectionHeader(stringResource(R.string.locale_section))
+        SettingRow(
+                stringResource(R.string.locale_default_region),
+                regionLabel(defCountry, stringResource(R.string.locale_no_region_default)),
+        ) {
+            pickDefRegion = true
+        }
+        SettingRow(
+                stringResource(R.string.locale_default_language),
+                if (defLanguage.isEmpty()) stringResource(R.string.locale_no_lang_default)
+                else LanguageCatalog.label(defLanguage),
+        ) {
+            pickDefLanguage = true
+        }
+        SettingRow(
+                stringResource(R.string.apps_locale),
+                stringResource(R.string.apps_locale_summary),
+        ) {
+            context.startActivity(
+                    Intent(context, AppLocaleActivity::class.java)
+                            .putExtra("userID", 0)
+            )
+        }
+
         if (showExitPicker) {
             // "Nearest" anchor: the system default spot if set, else the app's
             // GB/London default persona location (same default the map opens at).
@@ -266,6 +308,33 @@ private fun DefaultsScreen(onBack: () -> Unit) {
                     onConfirm = {
                         exitSel = it
                         showExitPicker = false
+                    },
+            )
+        }
+
+        if (pickDefRegion) {
+            OptionPickerDialog(
+                    title = stringResource(R.string.locale_default_region),
+                    options = regionOptions(stringResource(R.string.locale_no_region_default)),
+                    selected = defCountry,
+                    onDismiss = { pickDefRegion = false },
+                    onPick = {
+                        pickDefRegion = false
+                        defCountry = it
+                        scope.launch(Dispatchers.IO) { LocaleDefaults.set(it, defLanguage) }
+                    },
+            )
+        }
+        if (pickDefLanguage) {
+            OptionPickerDialog(
+                    title = stringResource(R.string.locale_default_language),
+                    options = LanguageCatalog.options(stringResource(R.string.locale_no_lang_default)),
+                    selected = defLanguage,
+                    onDismiss = { pickDefLanguage = false },
+                    onPick = {
+                        pickDefLanguage = false
+                        defLanguage = it
+                        scope.launch(Dispatchers.IO) { LocaleDefaults.set(defCountry, it) }
                     },
             )
         }

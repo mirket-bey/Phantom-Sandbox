@@ -80,6 +80,36 @@ public final class SpoofStore {
         }
     }
 
+    /**
+     * Stores the UI language chosen for a profile. "" = inherit the system default
+     * ({@link LocaleDefaults}). Running apps keep the old locale until they restart.
+     */
+    public static boolean setLanguage(int userId, String language) {
+        if (userId < 0) return false;
+        File dir = BEnvironment.getUserDir(userId);
+        File file = new File(dir, "spoof.json");
+        try {
+            if (!dir.exists()) dir.mkdirs();
+            synchronized (SpoofStore.class) {
+                try (RandomAccessFile raf = new RandomAccessFile(new File(dir, "spoof.lock"), "rw");
+                     FileChannel ch = raf.getChannel();
+                     FileLock lock = ch.lock()) {
+                    SpoofConfig current = read(file);
+                    if (current == null) current = SpoofConfig.generate();
+                    SpoofConfig updated = current.withLanguage(language);
+                    write(file, updated);
+                    CACHE.put(userId, updated);
+                }
+            }
+            android.util.Log.i(TAG, "Language of userId=" + userId + " set to '"
+                    + CACHE.get(userId).prefLanguage + "'");
+            return true;
+        } catch (Exception e) {
+            Slog.e(TAG, "Could not store the language", e);
+            return false;
+        }
+    }
+
     private static SpoofConfig loadOrCreate(int userId) {
         File dir = BEnvironment.getUserDir(userId);
         File file = new File(dir, "spoof.json");

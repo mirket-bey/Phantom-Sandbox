@@ -52,6 +52,12 @@
             android:name=".view.tunnel.TunnelActivity"
             android:exported="false" />
         <activity
+            android:name=".view.locale.LocaleActivity"
+            android:exported="false" />
+        <activity
+            android:name=".view.locale.AppLocaleActivity"
+            android:exported="false" />
+        <activity
             android:name=".view.profile.ProfileSettingsActivity"
             android:exported="false" />
         <activity

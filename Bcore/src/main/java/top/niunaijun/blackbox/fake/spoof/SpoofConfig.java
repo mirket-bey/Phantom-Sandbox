@@ -10,7 +10,7 @@ import java.util.Locale;
 
 /** Fixed identity values that belong to one profile (virtual user). */
 public final class SpoofConfig {
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
     /** Every profile starts in this region until the user picks another one on the map. */
     public static final String DEFAULT_COUNTRY_ID = "gb";
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -26,7 +26,8 @@ public final class SpoofConfig {
     public final String carrierId;  // MCC + MNC of one carrier of that country, "" when no region
     public final String msin;       // 10 digits, subscriber part of the IMSI
     /** App-visible UI language, BCP 47 ("en" or "en-GB"; the region part loses against the
-     *  chosen country — the country only ever comes from the map pick). */
+     *  chosen country). "" means: inherit the system default (LocaleDefaults) — the v7 ring
+     *  of the language cascade; apps finally resolve through LocaleSpoofer.apply(). */
     public final String prefLanguage;
     /** True when an older file was upgraded in memory and should be written back. */
     public final boolean migrated;
@@ -60,7 +61,7 @@ public final class SpoofConfig {
                 def.id,
                 def.randomCarrier().numeric,
                 randomDigits(10),
-                "en",
+                "",
                 false);
     }
 
@@ -103,23 +104,32 @@ public final class SpoofConfig {
     }
 
     /**
-     * The locale a virtual app should see: this profile's UI language inside the chosen region
-     * (en + map-picked GB -> "en-GB"). Null when the region is deliberately unset — then apps
-     * keep the real device locale (LocaleSpoofer skips them).
+     * Builds the app-visible locale from a language tag plus a catalog country id
+     * (en + map-picked GB -> "en-GB"). An explicit region inside the tag ("de-DE")
+     * overrides the country argument; bare languages ("en") inherit it. Null when the
+     * country is not a catalog id — the caller (LocaleSpoofer's cascade) decides what
+     * "no region anywhere" means (apps keep the real device locale).
      */
-    public Locale spoofLocale() {
-        CountryCatalog.Country c = country();
+    public static Locale localeFor(String language, String countryId) {
+        CountryCatalog.Country c = CountryCatalog.get(countryId);
         if (c == null) return null;
         String country = c.id.toUpperCase(Locale.ROOT);
-        String lang = prefLanguage;
+        String lang = language == null ? "" : language;
         int sep = lang.indexOf('-');
         if (sep > 0) {
-            // An explicit region in the tag (e.g. "de-DE") overrides the catalog country;
-            // bare languages ("en") inherit the map pick.
             country = lang.substring(sep + 1).toUpperCase(Locale.ROOT);
             lang = lang.substring(0, sep);
         }
         return new Locale(lang, country);
+    }
+
+    /** The same identity with another UI language. "" inherits the system default;
+     *  malformed tags also fall to inherit. The region is untouched. */
+    public SpoofConfig withLanguage(String newLanguage) {
+        String lang = newLanguage == null ? "" : newLanguage.replace('_', '-');
+        if (!lang.isEmpty() && !lang.matches("[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")) lang = "";
+        return new SpoofConfig(androidId, imei, imei2, meid, serial, templateId, countryId,
+                carrierId, msin, lang, false);
     }
 
     public JSONObject toJson() throws JSONException {
@@ -185,11 +195,18 @@ public final class SpoofConfig {
             msin = randomDigits(10);
             migrated = true;
         }
-        // Version 6 added the app-visible UI language; default English (the real device's
-        // language must never be what sandboxed apps see).
+        // Version 6 added the app-visible UI language but auto-filled "en" for every file;
+        // version 7 makes "" mean "inherit the system default (LocaleDefaults)", so the
+        // fill-in is dropped on migration and untouched profiles join the cascade.
+        // (English is still the resolver's LAST resort — the real device language must
+        // never be what sandboxed apps see.)
         String prefLanguage = o.optString("prefLanguage", "").replace('_', '-');
-        if (!prefLanguage.matches("[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")) {
-            prefLanguage = "en";
+        if ("en".equals(prefLanguage) && version < 7) {
+            prefLanguage = "";
+            migrated = true;
+        }
+        if (!prefLanguage.isEmpty() && !prefLanguage.matches("[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")) {
+            prefLanguage = "";
             migrated = true;
         }
         return new SpoofConfig(a, i1, i2, m, s, t, countryId, carrierId, msin, prefLanguage,

@@ -42,7 +42,14 @@ import top.niunaijun.blackbox.core.NativeCore;
  * Configuration-typed argument after the real call returns.
  *
  * Scope: Java-side only. Native reads of persist.sys.locale (rare) are not covered; neither is
- * Settings.System language storage. A profile with no region deliberately keeps the real locale.
+ * Settings.System language storage.
+ *
+ * Resolution is the locale cascade (2026-12-08): per-app override (AppLocaleStore) >
+ * profile choice (spoof.json) > system default (LocaleDefaults) > built-in, which is
+ * "apps keep the real region" when no ring chose a country and English when none chose
+ * a language. mcc/mnc always follow the PROFILE identity carrier only: a per-app region
+ * override changes the visible locale, never the operator codes — the telephony hooks
+ * still report the profile's own SIM, and matching those per app is a TODO.
  */
 public final class LocaleSpoofer {
     private static final String TAG = "LocaleSpoofer";
@@ -69,14 +76,28 @@ public final class LocaleSpoofer {
 
     private LocaleSpoofer() {}
 
-    /** Call from handleBindApplication, before the Application object is created. */
-    public static void apply(int userId) {
+    /**
+     * Call from handleBindApplication, before the Application object is created, with the
+     * package being bound (its per-app locale override is the innermost cascade ring).
+     */
+    public static void apply(int userId, String packageName) {
         try {
             SpoofConfig cfg = SpoofStore.get(userId);
-            Locale locale = cfg.spoofLocale();
+            AppLocaleStore.Entry app = packageName == null
+                    ? AppLocaleStore.EMPTY : AppLocaleStore.get(userId, packageName);
+            LocaleDefaults.Values def = LocaleDefaults.get();
+            String countryId = !app.countryId.isEmpty() ? app.countryId
+                    : (!cfg.countryId.isEmpty() ? cfg.countryId : def.countryId);
+            String language = !app.language.isEmpty() ? app.language
+                    : (!cfg.prefLanguage.isEmpty() ? cfg.prefLanguage : def.language);
+            Locale locale = null;
+            if (!countryId.isEmpty()) {
+                if (language.isEmpty()) language = "en"; // last resort, never the real device's
+                locale = SpoofConfig.localeFor(language, countryId);
+            }
             if (locale == null) {
                 sLocale = null;
-                return; // region deliberately unset: apps keep the real device locale
+                return; // no ring chose a region: apps keep the real device locale
             }
             sLocale = locale;
             CountryCatalog.Carrier carrier = cfg.carrier();
@@ -134,9 +155,6 @@ public final class LocaleSpoofer {
             sHandler.removeCallbacks(sRepairLoop);
             sHandler.postDelayed(sRepairLoop, REPAIR_INTERVAL_MS);
             Log.i(TAG, "locale spoof active: " + locale + " mcc/mnc=" + sMcc + "/" + sMnc);
-            // TEMP DEBUG: dump what every locale source actually reads ~6s after bind, once
-            // launch churn settled. Remove after the Instagram-locale investigation.
-            sHandler.postDelayed(LocaleSpoofer::dumpLocaleSnapshot, 6000);
         } catch (Throwable t) {
             // Never kill the bind over a locale failure; the app just sees the real locale.
             Log.e(TAG, "locale spoof failed", t);
@@ -328,58 +346,6 @@ public final class LocaleSpoofer {
             spoof(obj.getClass().getMethod("getOverrideConfiguration").invoke(obj));
         } catch (Throwable ignored) {
         }
-    }
-
-    /** TEMP DEBUG: print every in-process locale-visible source. */
-    @SuppressWarnings("deprecation")
-    private static void dumpLocaleSnapshot() {
-        logProbe("default=" + Locale.getDefault());
-        logProbe("localeList=" + LocaleList.getDefault());
-        logProbe("adjusted=" + LocaleList.getAdjustedDefault());
-        try {
-            logProbe("systemRes=" + android.content.res.Resources.getSystem()
-                    .getConfiguration().getLocales());
-        } catch (Throwable t) { logProbe("systemRes=<" + t + ">"); }
-        try {
-            android.app.Application app = top.niunaijun.blackbox.app.BActivityThread.getApplication();
-            if (app != null) {
-                Configuration c = app.getResources().getConfiguration();
-                logProbe("appRes=" + c.getLocales() + " mcc/mnc=" + c.mcc + "/" + c.mnc);
-            } else logProbe("appRes=<none>");
-        } catch (Throwable t) { logProbe("appRes=<" + t + ">"); }
-        try {
-            Object mainThread = BlackBoxCore.mainThread();
-            Object activities = readField(mainThread, "mActivities");
-            if (activities instanceof ArrayMap) {
-                for (Object record : ((ArrayMap<?, ?>) activities).values()) {
-                    if (record == null) continue;
-                    Object activity = null;
-                    try { activity = readField(record, "activity"); } catch (Throwable ignored) {}
-                    if (activity instanceof android.app.Activity) {
-                        Configuration c = ((android.app.Activity) activity).getResources().getConfiguration();
-                        logProbe("actRes=" + c.getLocales() + " mcc/mnc=" + c.mcc + "/" + c.mnc);
-                    }
-                }
-            }
-            Object mc = readField(mainThread, "mConfiguration");
-            if (mc instanceof Configuration) {
-                Configuration c = (Configuration) mc;
-                logProbe("mConfig=" + c.getLocales() + " mcc/mnc=" + c.mcc + "/" + c.mnc);
-            }
-        } catch (Throwable t) { logProbe("activities=<" + t + ">"); }
-        logProbe("userProps=" + System.getProperty("user.language") + "/"
-                + System.getProperty("user.region") + "/" + System.getProperty("user.country"));
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            java.lang.reflect.Method get = sp.getMethod("get", String.class);
-            logProbe("nativeProps persist.sys.locale=" + get.invoke(null, "persist.sys.locale")
-                    + " ro.product.locale=" + get.invoke(null, "ro.product.locale")
-                    + " gsm.operator.numeric=" + get.invoke(null, "gsm.operator.numeric"));
-        } catch (Throwable t) { logProbe("nativeProps=<" + t + ">"); }
-    }
-
-    private static void logProbe(String what) {
-        Log.i(TAG, "PROBE " + what);
     }
 
     private static void spoofField(Object owner, String name) {

@@ -317,10 +317,9 @@ was explicitly refused earlier — don't reopen it.
 - `DeviceCatalog` / `DeviceTemplate`: a small catalog of **real** Pixel 6
   ("oriole") builds (several `SDxxx`/`SQxxx` build IDs). Picking logic only
   assigns a template whose Android SDK level matches the real device's SDK —
-  never a template that would contradict `Build.VERSION.SDK_INT`. Board/
-  hardware values and the incremental build numbers are flagged `TODO verify`
-  — they came from memory / a single secondary source, not cross-checked
-  against a real Pixel 6 `build.prop`.
+  never a template that would contradict `Build.VERSION.SDK_INT`. All field
+  values verified 2026-12-09 against Google's factory images (see the
+  flagged-facts section at the bottom).
 - `BuildSpoofer`: on process start (hooked into
   `BActivityThread.handleBindApplication`), sets `android.os.Build.*` fields
   via reflection **and** calls `NativeCore.setBuildProps(...)` (JNI) so the
@@ -660,12 +659,11 @@ from the user:
   device. Without geoip, `ExitNodes {cc}`/`ExcludeNodes` silently filters
   EVERY exit → tor hangs at "Bootstrapped 50%" with "0% of exit bw" and
   app connections never get a circuit (this was the original "sites freeze"
-  bug of 2026-11-18). Fix: official geoip/geoip6 from tor tag `tor-0.4.8.14`
-  shipped as `Bcore/src/main/assets/tor/` (sha256 of downloads: geoip
-  `3f06cd7c336c1b0d18f450085ce6930265dcd36ecb5040f0cfa73a5f9c7ef411`, geoip6
-  `010794a182724865a873fd0c7471ec8b381bb0aa43cf5297fb57d2ccbf668c61`),
-  extracted per slot when exit filtering is active; torrc then gets
-  `GeoIPFile`/`GeoIPv6File`.
+  bug of 2026-11-18). Fix: geoip/geoip6 shipped as `Bcore/src/main/assets/tor/`
+  (since the 2026-12-09 libtor refresh these come from the Guardian Project
+  tor-android 0.4.9.18.1 AAR's res/raw — same tor build as the binary; current
+  sha256s in the Tor-library note below), extracted per slot when exit
+  filtering is active; torrc then gets `GeoIPFile`/`GeoIPv6File`.
 - **Exit policy (user decision 2026-11-19):** per-profile region pinning is
   OFF; `PhantomTorService.EXIT_COUNTRY_ALLOWLIST = "{nl},{de},{us}"` +
   `StrictNodes 1` for all profiles ("" = global pool). Single-country pools
@@ -728,14 +726,24 @@ from the user:
   - Note: in Claude Code's bash sessions `ANDROID_HOME` may still show
     `/opt/android-sdk`; harmless — sing-box's `build_shared.FindSDK()` falls
     back to `~/Android/Sdk` (which has `licenses/android-sdk-license`).
-- Tor library choice: made and shipped as of 2026-11-17 — vendored prebuilt
-  `libtor.so` (tor 0.4.8.14, from Briar's reproducible-build tor-android
-  jar) + our thin JNI bridge; see "Tor daemon" section above. (Chosen over
-  Arti/Rust.) sha256 of the vendored `Bcore/src/main/jniLibs/*/libtor.so`:
-  arm64-v8a `9aa3a500bc3edd495cd33c61fd65d536f49b92692e16f6e23e3ada44e76a94a9`,
-  armeabi-v7a `7f5c070366b9147dbacf8c9b3d19bcafac6ec2e66f1f57da1cf0870cf8be0e95`
-  (recorded locally 2026-11-17; TODO verify — cross-check against Briar's
-  published tor-android build checksums, not done yet).
+- Tor library choice: vendored prebuilt `libtor.so` + our thin JNI bridge
+  (see "Tor daemon" section above; chosen over Arti/Rust). **Refreshed
+  2026-12-09 to tor 0.4.9.18** (kills the 0.4.8.14 "recommended protocols
+  missing" warning) from Guardian Project `info.guardianproject:tor-android:
+  0.4.9.18.1` on **Maven Central** (repo1.maven.org — official upstream
+  distribution, sha512 verified against the repo listing AND PGP-signed by
+  "Nathan of Guardian" key A801183E69B37AA9, verified via keyserver.ubuntu.com;
+  supersedes the old Briar reproducible-build jar as source). The AAR's
+  `res/raw/geoip`/`geoip6` (built for 0.4.9.18) replaced our tor-0.4.8.14-tag
+  geoip assets at the same time. sha256 of the vendored
+  `Bcore/src/main/jniLibs/*/libtor.so` (tor 0.4.9.18.1): arm64-v8a
+  `2b75a5d76ee5baa739c1cf507252ce04f81d39fb3128117cf02e3c110598378e`,
+  armeabi-v7a `c88855fef9296d3419f6d283a606431d03dc8ea4fd68587a7fe982cd7a64b5fd`.
+  geoip `7a86edc26ee017a58775a5370b0d27274203288c860134aae23b7fc6ca35801b`,
+  geoip6 `f0ebeade3ff4859d5508654417be7dfd6e93c6570f9aa491399a95c46199e263`.
+  ELF notes: "for Android 24" (matches minSdk), NDK r30; embed API symbols
+  (`tor_main_configuration_new/_set_command_line/_free`, `tor_run_main`)
+  verified with nm before vendoring.
 
 ### Per-profile net bridge (v1): WIRED AND TESTED on real device (2026-11-18)
 - This is the piece that actually moves a **virtual app's** traffic into its
@@ -1107,10 +1115,14 @@ from the user:
 
 ## Flagged-but-unverified facts (search for `TODO verify` / `TODO` in code)
 
-- `DeviceCatalog`'s Pixel 6 "oriole" `board`/`hardware` values are from
-  memory, not cross-checked against a real device's `build.prop`.
-- The four Pixel 6 incremental build numbers came from a single secondary
-  source (a conference slide deck), not Google's official factory images.
+- ~~`DeviceCatalog`'s Pixel 6 values~~ — RESOLVED 2026-12-09: every field of
+  all four templates (build IDs, dates, SDK, incrementals, board, device,
+  model, brand, fingerprint shape) verified against Google's own factory
+  images on dl.google.com (values read from the system/vendor build.prop
+  inside `oriole-*-factory-*.zip` via HTTP-range extraction; build IDs/dates
+  cross-checked with the official build-numbers page). Only `ro.hardware`
+  remains indirect: it's bootloader-supplied (androidboot.hardware), and the
+  bootloader's board table contains "oriole".
 - IMEI TAC (first 8 digits) is fully random, not tied to any real device
   model's registered TAC — a future improvement once the device catalog
   grows.

@@ -173,9 +173,10 @@ public class PhantomTorService extends Service {
         //                    early startup notices go there, not stderr).
         // Country-based exit selection (ExitNodes {cc}) needs tor's geoip databases to map
         // relay IPs to countries. The prebuilt libtor.so was compiled with the build
-        // machine's path (/opt/tor-reproducer/...), which of course doesn't exist on any
+        // machine's path, which of course doesn't exist on any
         // device — without these files tor silently filters EVERY exit ("0% of exit bw")
-        // and circuits never build. We ship the official tor 0.4.8.14 files as assets and
+        // and circuits never build. We ship the geoip files from the tor-android AAR
+        // (matching the vendored tor build) as assets and
         // extract them beside the torrc each start (cheap, and always in sync with the
         // tor binary version we vendored).
         final File slotDir = dataDir.getParentFile();

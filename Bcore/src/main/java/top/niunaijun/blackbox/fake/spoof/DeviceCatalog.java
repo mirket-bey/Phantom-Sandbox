@@ -9,8 +9,12 @@ import java.util.List;
 public final class DeviceCatalog {
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    // TODO verify: board/hardware for Pixel 6 ("oriole") are from memory, and the incremental numbers
-    // come from a single secondary source. Cross-check with a real Pixel 6 build.prop.
+    // All values verified 2026-12-09 against Google's own factory images (dl.google.com
+    // oriole-*-factory-*.zip): build IDs/dates/SDK levels via the official build-numbers page,
+    // incrementals + board + device + model read from the images' system/vendor build.prop.
+    // ro.product.board=oriole, ro.board.platform=gs101. ro.hardware is bootloader-supplied
+    // (androidboot.hardware); the bootloader's board table contains oriole — consistent, but
+    // not directly readable from a static image.
     private static final List<DeviceTemplate> ALL = Arrays.asList(
             pixel6("pixel6-sd1a-210817-037", 31, "SD1A.210817.037", "7862242", "2021-11-05"),
             pixel6("pixel6-sq1d-220105-007", 31, "SQ1D.220105.007", "8030436", "2022-01-05"),

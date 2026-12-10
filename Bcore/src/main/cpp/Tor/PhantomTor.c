@@ -1,9 +1,10 @@
 // Minimal JNI bridge to Tor's official library API, shipped as libphantotor.so.
 //
-// The prebuilt libtor.so we ship (Briar's reproducible-build tor-android jar, tor 0.4.8.14
-// -- provenance + sha256 in CLAUDE.md, packaged via Bcore jniLibs) exports Tor's official
-// library entry points. This file is the ONLY code we write on top of that binary: resolve
-// the four functions, turn a Java String[] into argv, call tor_main, return its exit code.
+// The prebuilt libtor.so we ship (Guardian Project tor-android 0.4.9.18.1 from Maven
+// Central, PGP-signed -- provenance + sha256 in CLAUDE.md, packaged via Bcore jniLibs)
+// exports Tor's official library entry points. This file is the ONLY code we write on top
+// of that binary: resolve the four functions, turn a Java String[] into argv, call
+// tor_main, return its exit code.
 //
 // Why dlopen/dlsym instead of link-time symbol references:
 //  - ndk-build records PREBUILT_SHARED_LIBRARY deps with the *build machine's absolute

@@ -1,27 +1,57 @@
-# Phantom Sandbox
+<div align="center">
 
-A **non-root app sandbox and privacy layer for Android**: it runs other APKs
-inside itself (user-space virtualization, no root/Zygisk/Xposed), and gives
-each virtual **profile** its own device identity, SIM region, language/time
-zone, fake location and network tunnel — including a built-in **Tor** exit.
+<img src="app/src/main/res/mipmap-xxhdpi/ic_launcher.png" alt="Phantom Sandbox logo" width="110"/>
 
-Forked from [BlackBox](https://github.com/ALEX5402/NewBlackbox) (Apache-2.0)
-with a rebuilt network stack, a Jetpack Compose / Material 3 UI, and a spoof
-layer engineered to be internally consistent (Java, native property table,
-telephony, Settings provider, and locale all agree on the same persona).
+# 【 Phantom Sandbox 】
 
-> **Status:** active personal project. Engine + features are developed and
-> verified on a real Android 12 device (Xiaomi Mi Note 10 Lite); other
-> devices/ROMs — MIUI's aggressive process killing aside — are not
-> systematically tested yet. No warranty of any kind.
+**Non-root app sandbox + per-profile privacy layer for Android.**
 
-## Screenshots
+Runs other APKs *inside itself* (user-space virtualization — no root, no
+Zygisk, no Xposed), and gives every virtual profile its own device identity,
+SIM region, language & time zone, fake location and network tunnel —
+including a built-in **Tor** exit.
 
-| Home (per-profile grids) | Settings | Map point picker | Log console |
-|---|---|---|---|
-| ![home](docs/screenshots/home.png) | ![settings](docs/screenshots/settings.png) | ![map](docs/screenshots/map.png) | ![logs](docs/screenshots/logs.png) |
+[![License](https://img.shields.io/badge/license-Apache--2.0-8b5cf6?style=for-the-badge&logo=apache&logoColor=D9E0EE&labelColor=1E1B2E)](LICENSE)
+![Android](https://img.shields.io/badge/min%20Android-7.0%20(API%2024)-8b5cf6?style=for-the-badge&logo=android&logoColor=D9E0EE&labelColor=1E1B2E)
+![Tor](https://img.shields.io/badge/tor-0.4.9.18-8b5cf6?style=for-the-badge&logo=torproject&logoColor=D9E0EE&labelColor=1E1B2E)
+![Last commit](https://img.shields.io/github/last-commit/mirket-bey/Phantom-Sandbox?style=for-the-badge&color=8b5cf6&logo=git&logoColor=D9E0EE&labelColor=1E1B2E)
+![Repo size](https://img.shields.io/github/repo-size/mirket-bey/Phantom-Sandbox?style=for-the-badge&label=SIZE&color=8b5cf6&logoColor=D9E0EE&labelColor=1E1B2E)
+![Stars](https://img.shields.io/github/stars/mirket-bey/Phantom-Sandbox?style=for-the-badge&color=8b5cf6&logo=andela&logoColor=D9E0EE&labelColor=1E1B2E)
 
-## What it does
+*Forked from [BlackBox](https://github.com/ALEX5402/NewBlackbox) (Apache-2.0), rebuilt network stack, Compose/Material 3 UI.*
+
+</div>
+
+## • screenshots •
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/screenshots/home.png" alt="home — per-profile app grids"/></td>
+    <td align="center" width="25%"><img src="docs/screenshots/settings.png" alt="user defaults screen"/></td>
+    <td align="center" width="25%"><img src="docs/screenshots/appearance.png" alt="appearance — generated palettes & dark mode"/></td>
+    <td align="center" width="25%"><img src="docs/screenshots/locale.png" alt="language & region picker"/></td>
+  </tr>
+  <tr>
+    <td align="center">home · per-profile grids</td>
+    <td align="center">settings hub</td>
+    <td align="center">appearance · Material You</td>
+    <td align="center">language &amp; region cascade</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/tunnel.png" alt="network tunnel modes"/></td>
+    <td align="center"><img src="docs/screenshots/map.png" alt="fake location map picker"/></td>
+    <td align="center"><img src="docs/screenshots/sheet.png" alt="per-app actions sheet"/></td>
+    <td align="center"><img src="docs/screenshots/logs.png" alt="in-app log console"/></td>
+  </tr>
+  <tr>
+    <td align="center">network tunnel · Tor / proxy</td>
+    <td align="center">fake location · drop-a-pin</td>
+    <td align="center">per-app actions</td>
+    <td align="center">log console</td>
+  </tr>
+</table>
+
+## • features •
 
 **Sandboxing**
 - Install and run apps inside the app — multiple instances of the same app,
@@ -30,60 +60,75 @@ telephony, Settings provider, and locale all agree on the same persona).
 - Every virtual app runs under the host uid with cmdline/`/proc` names of the
   virtual package; process lifecycle, launch and IPC go through the engine.
 
-**Per-profile identity (`spoof.json`)**
+**Per-profile identity**
 - Stable generated `androidId`, IMEI/MEID (valid check digits), serial, and a
   **real device template** (Pixel 6 builds matched to the actual SDK level of
-  the host — never a template that contradicts `Build.VERSION.SDK_INT`).
+  the host — never a template that contradicts `Build.VERSION.SDK_INT`; every
+  catalog value verified against Google's factory images).
 - Spoofed at every layer apps can read: `android.os.Build.*`, the native
-  property table (via hooked `__system_property_*`), telephony
+  property table (hooked `__system_property_*`), telephony
   (`getDeviceId`/IMSI…), `Settings.Secure/Global` (android_id, device and
-  Bluetooth name).
+  Bluetooth name) — Java and native always agree on the same persona.
 
-**Region & location**
-- Pick a country point on the map (osmdroid, Google-Maps-style drop-a-pin);
-  the choice drives SIM MCC/MNC (verified carrier codes), time zone, locale
-  (`LocaleSpoofer` fixes every leak path, including WMS config pushes and
-  `Resources.getSystem()`), and a stable fake GPS position near the region
-  with realistic drift/accuracy/satellite telemetry.
-- GNSS side channels (NMEA, measurement/antenna listeners) are swallowed
-  while fake location is active; Android 12's `registerLocationListener`
-  path is hooked too — real GPS never leaks through.
+**Region, language & location**
+- Country picker on the map drives SIM MCC/MNC (verified carrier codes), time
+  zone and locale; a three-ring **language/region cascade** lets each app
+  override the profile choice, which overrides the system default.
+- `LocaleSpoofer` fixes every leak path found on device — bind-time
+  configurations, ClientTransactions, WMS config pushes, even
+  `Resources.getSystem()`.
+- Stable fake GPS near the chosen region with realistic drift, accuracy and
+  satellite telemetry; GNSS side channels (NMEA, measurement/antenna
+  listeners) are swallowed while fake location is active.
 
 **Network tunnel (per profile)**
 - Three modes: **Direct**, **Tor** (embedded tor daemon in its own process,
   circuits capped deliberately low), **custom SOCKS5/HTTP proxy** — all
   served by an in-process **sing-box** (`libbox`) instance per profile.
-- A native `connect()`/`getaddrinfo`/`sendmsg` hook layer in every virtual
-  app process moves its traffic into the profile's SOCKS port — with
-  fake-IP DNS (in-process, Java `android_getaddrinfofornet`, and a raw
-  UDP/53 fake-DNS responder), so queries never reach the network un-tunneled.
-- **Null-VPN leak guard:** while a Tor profile runs, anything leaving the
-  uid that bypassed the funnel (QUIC etc.) is captured by an exclusive
-  uid-scoped `VpnService` and dropped. The VPN key icon is visible by design.
+- Native `connect()`/`getaddrinfo`/`sendmsg` hooks in every virtual app
+  process move its traffic into the profile's SOCKS port, with fake-IP DNS at
+  three levels (in-process resolver, Java `android_getaddrinfofornet`, raw
+  UDP/53 fake-DNS responder) — queries never reach the network un-tunneled.
+- **Null-VPN leak guard:** while a Tor profile runs, anything leaving the uid
+  that bypassed the funnel (QUIC etc.) is captured by an exclusive uid-scoped
+  `VpnService` and dropped. The VPN key icon is visible by design.
 - Tunnels auto-start when a profile's first process launches and shut down
   ~30 s after the last one exits.
 
 **App**
 - Jetpack Compose + Material 3 (Material You / dynamic color, five generated
-  base palettes, full dark mode), per-profile launch steps overlay, running
-  apps sheet with per-app stop, in-app log console (logcat drain with copy),
-  six selectable loading animations.
+  base palettes, full dark mode), per-profile launch-steps overlay, running
+  apps sheet with per-app stop, in-app log console, six selectable loading
+  animations.
 
-## Fair use
+## • fair use •
 
-This is a **privacy, research and testing tool**. Use it on apps you own or
-have permission to test, and respect the terms of service you agree to and
-the law where you live. It is explicitly **not** intended for bypassing age
-verification or jurisdiction-based legal gates. Sandbox/anti-tamper systems
-can detect virtualization — assume it's detectable by design.
+> [!WARNING]
+> This is a **privacy, research and testing tool**. Use it on apps you own or
+> have permission to test, and respect the terms of service you agree to and
+> the law where you live. It is explicitly **not** intended for bypassing age
+> verification or jurisdiction-based legal gates.
 
-## Building
+> [!NOTE]
+> Sandbox/anti-tamper systems can detect virtualization — assume it *is*
+> detectable by design. No warranty of any kind.
 
-Requirements: Android SDK (platform `android-37.1`), NDK r29, JDK 17 (only
-for building `libbox`), Go ≥ 1.25 + `sagernet/gomobile` (only for `libbox`).
+## • building •
 
-`libbox.aar` (sing-box's Go library, slim-tag build) is **not** checked in —
-build it once from [sing-box](https://github.com/SagerNet/sing-box) `v1.14.4`:
+<details>
+<summary><b>Requirements</b></summary>
+
+- Android SDK with platform `android-37.1`, NDK r29
+- JDK 17, Go ≥ 1.25 + `sagernet/gomobile` v0.1.13 — **only** for step 1
+  (`libbox`)
+</details>
+
+<details>
+<summary><b>1 · Build <code>libbox.aar</code></b> (sing-box's Go library, slim-tag)</summary>
+
+`libbox.aar` is **not** checked in — build it once from
+[sing-box](https://github.com/SagerNet/sing-box) `v1.14.4`
+(with `JAVA_HOME` on JDK 17 and `CGO_LDFLAGS_ALLOW='-l:.*'` set):
 
 ```bash
 gomobile bind -v -o libbox/libbox.aar -target android -androidapi 24 \
@@ -92,26 +137,63 @@ gomobile bind -v -o libbox/libbox.aar -target android -androidapi 24 \
     -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid=" \
   -tags "with_utls,badlinkname,tfogo_checklinkname0" ./experimental/libbox
 ```
+</details>
 
-Then simply:
+<details>
+<summary><b>2 · <code>libtor.so</code></b> — vendored; refresh with one command</summary>
+
+Tor ships as a **prebuilt binary** from Guardian Project's
+[`tor-android`](https://github.com/guardianproject/tor-android) published to
+Maven Central (`info.guardianproject:tor-android`) — we vendor the `libtor.so`
+for both ABIs and the matching `geoip`/`geoip6` files under
+`Bcore/src/main/`.
+
+To refresh or re-verify the vendored copies (sha512 against Maven Central,
+detached GPG signature against the Guardian release key, embedding-API symbol
+check, minSdk check), then print the new sha256s for `CLAUDE.md`:
+
+```bash
+tools/libtor-update.sh --list     # newest published versions
+tools/libtor-update.sh 0.4.9.18.1 # verify + vendor this version
+```
+
+Afterwards rebuild with the cache-nuke sequence (see below) and device-test
+tor bootstrap before committing.
+</details>
+
+<details>
+<summary><b>3 · Build the app</b></summary>
 
 ```bash
 ./gradlew :app:assembleDebug
 ```
 
 APKs land in `app/build/outputs/apk/debug/` (arm64-v8a / armeabi-v7a splits).
-`targetSdk` is pinned to 28 on purpose — it is the W^X grandfather that lets
-the engine exec virtual-app code; `compileSdk` is 37.x.
 
-## Repository layout
+> After changing C++ code or anything under `jniLibs`, the Gradle build cache
+> can happily package a stale `.so` — use the safe sequence:
+>
+> ```bash
+> ./gradlew :Bcore:clean
+> ./gradlew :app:assembleDebug --no-build-cache --rerun-tasks
+> ```
+</details>
 
-- `Bcore/` — the engine (Java + C++/Dobby hooks + vendored `libtor.so`)
-- `app/` — the Compose UI
-- `libbox/` — wrapper module for the locally built sing-box AAR
-- `CLAUDE.md` — engineering log/notes kept in sync with the code
+`targetSdk` is pinned to **28** on purpose — it is the W^X grandfather that
+lets the engine exec virtual-app code; `compileSdk` is 37.x.
 
-## License
+## • repository layout •
+
+| Path | What's in it |
+|---|---|
+| `Bcore/` | the engine — Java + C++/Dobby hooks + vendored `libtor.so` |
+| `app/` | the Compose / Material 3 UI |
+| `libbox/` | wrapper module for the locally built sing-box AAR |
+| `tools/` | maintenance scripts (`libtor-update.sh`) |
+| `CLAUDE.md` | engineering log kept in sync with the code |
+
+## • license •
 
 Apache License 2.0 — see [LICENSE](LICENSE). Includes code from the original
-BlackBox project (Copyright (c) its authors) and the BlackBox authors' work;
-modifications copyright (c) the Phantom-Sandbox contributors.
+BlackBox project (Copyright (c) its authors); modifications copyright (c) the
+Phantom-Sandbox contributors.

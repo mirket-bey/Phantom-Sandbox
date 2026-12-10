@@ -4,6 +4,25 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Release signing. The keystore + its passwords live OUTSIDE the repo (path given
+// by `phantom.keystore.properties=` in the gitignored local.properties). Anyone
+// without that file — e.g. a source build from GitHub — falls back to the debug
+// key, so the public repo never carries a signing secret and still builds clean.
+def keystoreProps = new Properties()
+def ksPropsFile = null
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    def lp = new Properties()
+    localPropsFile.withInputStream { lp.load(it) }
+    def p = lp.getProperty('phantom.keystore.properties')
+    if (p) ksPropsFile = new File(p)
+}
+def hasReleaseKeystore = ksPropsFile != null && ksPropsFile.exists()
+if (hasReleaseKeystore) {
+    ksPropsFile.withInputStream { keystoreProps.load(it) }
+}
+logger.lifecycle("Phantom signing: " + (hasReleaseKeystore ? "RELEASE key (${ksPropsFile})" : "DEBUG key (no keystore.properties)"))
+
 android {
 
     namespace 'top.niunaijun.blackboxa'
@@ -30,9 +49,19 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

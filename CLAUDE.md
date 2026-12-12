@@ -262,6 +262,22 @@ the grid momentarily dropped the stopped app's icon right after Stop —
 recovered on next resume (the known transient `:black` binder query, pre-dates
 Compose; NOT a grid bug).
 
+**2026-12-12 UI batch + first public release prep** (device-verified): long-press
+menu is now a cell-anchored DropdownMenu (App settings/Stop/Shortcut/Uninstall/Running
+apps — bottom sheet + SheetAction deleted, ConfirmAction.Clear moved to the hub); new
+`view/app/AppSettingsActivity` = per-app cascade screen (every row states the ring that
+answers now: own/default/real location, app region+language via AppLocaleStore, profile
++ system ring jump rows, tunnel labelled profile-level, clear-data); new
+`view/setup/SetupActivity` gates WelcomeActivity until completed OR skipped
+(`PhantomSetup/configured`; Skip writes NOTHING, Get-started persists tunnel choice to
+TunnelDefaults + profile 0). Launcher icon = pure black->grey gradient (no glyph) all
+densities + adaptive XML (monochrome dropped); version 1.0.0/code 1; release signing via
+OUT-OF-REPO keystore (`~/phantom-keystore/`, path in gitignored local.properties,
+cert SHA-256 4bb5e2df...3409ea — BACK IT UP or future updates can't install over
+users); commits carry NO co-author trailer anymore (user ask: no "X and claude" on
+commit rows) — Claude appears in Contributors via authored commits only (GitHub does
+NOT count co-authors there — verified live). README gained Tor-Project support links +
+build-it-yourself sections. Tag v1.0.0 + GitHub release pending Contents:RW token.
 **2026-12-08: language/region cascade UI** (build-green; device pass when the phone
 returns): the LocaleSpoofer hook now resolves through a three-ring cascade mirroring the
 tunnel/location rings — per-app override (`AppLocaleStore` → `app-locale.json` in the

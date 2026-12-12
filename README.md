@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/phantom-icon.jpeg" alt="Phantom Sandbox logo" width="150"/>
+<img src="docs/phantom-icon-masked.png" alt="Phantom Sandbox logo" width="120"/>
 
 # 【 Phantom Sandbox 】
 

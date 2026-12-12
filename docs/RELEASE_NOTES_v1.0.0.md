@@ -9,9 +9,9 @@ First public release.
 
 **Verify** (the sha256 of each shipped asset):
 ```
-db1e709a1f103342e1b89a15437545637aa42942c978736f4b5d863cd2e23e6b  PhantomSandbox_1.0.0_arm64-v8a-release.apk
-95bcd1ed2d78341c1da8173b2cbd80ca55a5520b275e2081b7dfe42e5c574727  PhantomSandbox_1.0.0_armeabi-v7a-release.apk
-3c6f1df8cb57662522f80603c402f8433a556f5db4e80b07f4eab792819be5fe  PhantomSandbox_1.0.0_universal-release.apk
+cac7a036f386fbb282a2ce98710cb9a615a40602950e44620ab123188bc7e78d  PhantomSandbox_1.0.0_arm64-v8a-release.apk
+406b9b729d2b36a3233517ced50cf20d3140d2b26ca62f84d1afe5a60b2019f9  PhantomSandbox_1.0.0_armeabi-v7a-release.apk
+5cb0b55a17b21cc2f904bf1903ebc1412276f001bab8659e1c0fcece15377da9  PhantomSandbox_1.0.0_universal-release.apk
 ```
 
 **Notes**

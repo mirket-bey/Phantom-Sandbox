@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/mipmap-xxhdpi/ic_launcher.png" alt="Phantom Sandbox logo" width="110"/>
+<img src="docs/phantom-icon.jpeg" alt="Phantom Sandbox logo" width="150"/>
 
 # 【 Phantom Sandbox 】
 

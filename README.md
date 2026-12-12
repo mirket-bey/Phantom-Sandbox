@@ -107,6 +107,13 @@ entirely and [build it yourself](#-building-).
   base palettes, full dark mode), per-profile launch-steps overlay, running
   apps sheet with per-app stop, in-app log console, six selectable loading
   animations.
+- First-run **setup wizard**: pick the default tunnel mode, theme, region /
+  language and default fake spot before the home screen opens (one tap to
+  skip, everything editable later).
+- Per-app **App settings** hub: long-press an app → its own screen, where
+  every row states which ring currently answers — fake location
+  (own point / follow default / real), language & region override with jumps
+  down to profile and system rings, the profile's tunnel mode, clear data.
 
 ## • fair use •
 

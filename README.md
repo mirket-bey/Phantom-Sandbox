@@ -22,6 +22,13 @@ including a built-in **Tor** exit.
 
 </div>
 
+## • download •
+
+Grab the latest signed APKs from [**Releases**](https://github.com/mirket-bey/Phantom-Sandbox/releases) —
+pick `arm64-v8a` (nearly every modern phone), `armeabi-v7a` (older 32-bit devices) or
+`universal` (both, bigger). Each release lists sha256 checksums, or skip the download
+entirely and [build it yourself](#-building-).
+
 ## • screenshots •
 
 <table>

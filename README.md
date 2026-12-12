@@ -192,6 +192,29 @@ lets the engine exec virtual-app code; `compileSdk` is 37.x.
 | `tools/` | maintenance scripts (`libtor-update.sh`) |
 | `CLAUDE.md` | engineering log kept in sync with the code |
 
+## • tor •
+
+The **Tor** option in the tunnel is the real thing — tor 0.4.9.18 from the Guardian
+Project's verified `tor-android` builds, running as a daemon inside the app with the
+circuit count deliberately kept low.
+
+Tor is not ours: it is free, open-source software by the
+[Tor Project](https://www.torproject.org/), a non-profit that builds privacy tools for
+everyone. Phantom Sandbox sends them nothing — but if your traffic benefits from their
+network, consider supporting them:
+
+- **[Donate](https://torproject.org/donate/)** — their servers and full-time developers run on donations
+- **[Run a relay](https://community.torproject.org/relay/)** — an idle always-on machine with spare bandwidth is the most direct contribution
+- **[Contribute](https://community.torproject.org/)** — development, translation, community support and outreach all need people
+
+## • build it yourself •
+
+You don't have to trust the prebuilt APKs under Releases. The whole app is source here:
+follow the [Building](#-building-) section — same steps this repo builds from (slim
+`libbox`, vendored `libtor`, plain Gradle) — and you get your own signed copy to install.
+The Release notes publish sha256 for each asset so you can verify a download was not
+altered in transit; a build you run yourself is the only one you never have to trust.
+
 ## • license •
 
 Apache License 2.0 — see [LICENSE](LICENSE). Includes code from the original

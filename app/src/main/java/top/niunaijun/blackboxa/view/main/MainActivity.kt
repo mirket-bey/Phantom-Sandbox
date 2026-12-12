@@ -108,7 +108,6 @@ import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.app.LauncherStyle
 import top.niunaijun.blackbox.entity.location.BLocation
 import top.niunaijun.blackbox.fake.frameworks.BLocationManager
-import top.niunaijun.blackbox.fake.spoof.CountryCatalog
 import top.niunaijun.blackbox.fake.spoof.LocaleDefaults
 import top.niunaijun.blackbox.fake.spoof.SpoofStore
 import top.niunaijun.blackbox.fake.spoof.TunnelConfig
@@ -123,11 +122,9 @@ import top.niunaijun.blackboxa.ui.theme.PhantomStatusBar
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.ShortcutUtil
 import top.niunaijun.blackboxa.util.toast
-import top.niunaijun.blackboxa.view.fake.FollowMyLocationOverlay
+import top.niunaijun.blackboxa.view.app.AppSettingsActivity
 import top.niunaijun.blackboxa.view.list.ListActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
-import top.niunaijun.blackboxa.view.locale.LocaleActivity
-import top.niunaijun.blackboxa.view.tunnel.TunnelActivity
 
 /**
  * Home screen — profile pager (one page per virtual user + one spare page for
@@ -593,6 +590,7 @@ private fun MainRoute(
                             launchTitle = title
                         },
                         onDataChanged = { refreshSoon() },
+                        onShowRunning = { runningSheetOpen = true },
                 )
             }
             Row(
@@ -993,6 +991,7 @@ private fun AppsPage(
         onLoadingEnd: (failed: Boolean) -> Unit,
         onLaunchSteps: (steps: List<String>, title: String) -> Unit,
         onDataChanged: () -> Unit,
+        onShowRunning: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1002,55 +1001,6 @@ private fun AppsPage(
     var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
     var menuApp by remember { mutableStateOf<AppInfo?>(null) }
     var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
-    // Long-press fake-location controls: the sheet queries the app's current
-    // pattern while open, "App fake location" opens the map directly (no ring
-    // dialog in between); pendingMapApp carries the package to the result.
-    var menuPattern by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(menuApp) {
-        menuPattern =
-                menuApp?.let { a ->
-                    withContext(Dispatchers.IO) {
-                        BLocationManager.get().getPattern(userId, a.packageName)
-                    }
-                }
-    }
-    var pendingMapApp by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val mapLauncher =
-            rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-                result ->
-                val target = pendingMapApp
-                pendingMapApp = null
-                if (target == null ||
-                        result.resultCode != Activity.RESULT_OK ||
-                        result.data == null
-                )
-                    return@rememberLauncherForActivityResult
-                val lat = result.data!!.getDoubleExtra("latitude", 0.0)
-                val lon = result.data!!.getDoubleExtra("longitude", 0.0)
-                scope.launch(Dispatchers.IO) {
-                    BLocationManager.get()
-                            .setPattern(userId, target.first, BLocationManager.OWN_MODE)
-                    BLocationManager.get()
-                            .setLocation(userId, target.first, BLocation(lat, lon))
-                    // Same region resolution as the Fake Location screen: a
-                    // picked point also decides the profile's SIM/timezone country.
-                    val region = CountryCatalog.forPoint(lat, lon)
-                    if (region != null) SpoofStore.setRegion(userId, region.id, "")
-                    withContext(Dispatchers.Main) {
-                        toast(
-                                context.getString(
-                                        R.string.set_location,
-                                        String.format(java.util.Locale.US, "%.4f, %.4f", lat, lon),
-                                )
-                        )
-                        if (region != null) toast("Region of this profile: " + region.name)
-                        else
-                            toast(
-                                    "This area is not supported yet, SIM and time zone stay as they are"
-                            )
-                    }
-                }
-            }
     // Packages of THIS profile with at least one live engine process — the
     // green dot on the grid cell. Recomputed whenever the app list is reloaded
     // (page entry, resume, refreshTick), so returning from an app updates it.
@@ -1132,133 +1082,112 @@ private fun AppsPage(
                         contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
                 ) {
                     items(list, key = { it.packageName }) { app ->
-                        AppCell(
-                                app = app,
-                                onClick = {
-                                    scope.launch(Dispatchers.IO) {
-                                        // User cap (2026-11-22): at most 2 virtual
-                                        // apps may run at the same time. A 3rd launch
-                                        // started while another was still binding hit
-                                        // a stub-process slot race in the engine —
-                                        // the activity got instantiated in the wrong
-                                        // app's process and crashed it. Re-tapping an
-                                        // already-running app is always allowed (the
-                                        // engine just raises its task).
-                                        val alreadyRunning =
-                                                isVirtualAppRunning(app.packageName, userId)
-                                        if (!alreadyRunning &&
-                                                countRunningVirtualApps() >= MAX_CONCURRENT_APPS
-                                        ) {
-                                            withContext(Dispatchers.Main) {
-                                                context.toast(R.string.max_apps_running)
+                        // Corner menu (2026-12-11, user ask): the action list drops
+                        // from the pressed cell instead of rising as a bottom sheet,
+                        // and it is slim — the per-app settings live in
+                        // AppSettingsActivity behind one entry.
+                        Box {
+                            AppCell(
+                                    app = app,
+                                    onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            // User cap (2026-11-22): at most 2 virtual
+                                            // apps may run at the same time. A 3rd launch
+                                            // started while another was still binding hit
+                                            // a stub-process slot race in the engine —
+                                            // the activity got instantiated in the wrong
+                                            // app's process and crashed it. Re-tapping an
+                                            // already-running app is always allowed (the
+                                            // engine just raises its task).
+                                            val alreadyRunning =
+                                                    isVirtualAppRunning(app.packageName, userId)
+                                            if (!alreadyRunning &&
+                                                    countRunningVirtualApps() >= MAX_CONCURRENT_APPS
+                                            ) {
+                                                withContext(Dispatchers.Main) {
+                                                    context.toast(R.string.max_apps_running)
+                                                }
+                                                return@launch
                                             }
-                                            return@launch
+                                            onLoadingStart()
+                                            val steps =
+                                                    launchStepsFor(
+                                                            context,
+                                                            app.name,
+                                                            userId,
+                                                            app.packageName,
+                                                    )
+                                            withContext(Dispatchers.Main) {
+                                                onLaunchSteps(steps, app.name)
+                                            }
+                                            repo.launchApk(app.packageName, userId, launchLive)
                                         }
-                                        onLoadingStart()
-                                        val steps =
-                                                launchStepsFor(
-                                                        context,
-                                                        app.name,
-                                                        userId,
-                                                        app.packageName,
-                                                )
-                                        withContext(Dispatchers.Main) {
-                                            onLaunchSteps(steps, app.name)
-                                        }
-                                        repo.launchApk(app.packageName, userId, launchLive)
-                                    }
-                                },
-                                onLongClick = { menuApp = app },
-                                running = app.packageName in running,
-                        )
+                                    },
+                                    onLongClick = { menuApp = app },
+                                    running = app.packageName in running,
+                            )
+                            DropdownMenu(
+                                    expanded = menuApp?.packageName == app.packageName,
+                                    onDismissRequest = { menuApp = null },
+                            ) {
+                                DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.app_settings)) },
+                                        onClick = {
+                                            menuApp = null
+                                            AppSettingsActivity.start(context, userId, app)
+                                        },
+                                )
+                                DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.app_stop)) },
+                                        onClick = {
+                                            menuApp = null
+                                            confirm = ConfirmAction.Stop(app)
+                                        },
+                                )
+                                DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.app_shortcut)) },
+                                        onClick = {
+                                            menuApp = null
+                                            try {
+                                                ShortcutUtil.createShortcut(context, userId, app)
+                                            } catch (e: Exception) {
+                                                Log.e("AppsPage", "createShortcut: ${e.message}")
+                                            }
+                                        },
+                                )
+                                DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.app_remove)) },
+                                        onClick = {
+                                            menuApp = null
+                                            if (app.isXpModule) {
+                                                toast(R.string.uninstall_module_toast)
+                                            } else {
+                                                confirm = ConfirmAction.Remove(app)
+                                            }
+                                        },
+                                )
+                                DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.running_apps)) },
+                                        onClick = {
+                                            menuApp = null
+                                            onShowRunning()
+                                        },
+                                )
+                            }
+                        }
                     }
                 }
     }
 
-    if (menuApp != null) {
-        val app = menuApp!!
-        ModalBottomSheet(
-                onDismissRequest = { menuApp = null },
-                sheetState = rememberModalBottomSheetState(),
-                // The default sheet tone is the untouched M3 baseline surface —
-                // nearly identical to our near-black background, so the menu
-                // read as "nothing there" (user, 2026-11-22). surfaceVariant is
-                // the app's guaranteed-contrast card tone.
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                // Default content insets put ~24dp + the nav bar around the
-                // rows on top of the row padding itself — the menu read as
-                // mostly empty background. Own the padding now.
-                contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        ) {
-            SheetAction(R.string.app_stop) {
-                menuApp = null
-                confirm = ConfirmAction.Stop(app)
-            }
-            SheetAction(R.string.app_clear) {
-                menuApp = null
-                confirm = ConfirmAction.Clear(app)
-            }
-            SheetAction(R.string.app_fake_location) {
-                menuApp = null
-                pendingMapApp = app.packageName to app.name
-                mapLauncher.launch(
-                        Intent(context, FollowMyLocationOverlay::class.java)
-                                .putExtra("pkg", app.packageName)
-                )
-            }
-            if (menuPattern != null && menuPattern != BLocationManager.CLOSE_MODE) {
-                SheetAction(R.string.use_real_location) {
-                    menuApp = null
-                    scope.launch(Dispatchers.IO) {
-                        BLocationManager.get()
-                                .setPattern(
-                                        userId,
-                                        app.packageName,
-                                        BLocationManager.CLOSE_MODE,
-                                )
-                    }
-                    toast(R.string.restart_module)
-                }
-            }
-            // Per-profile tunnel editor (2026-11-27): the global 3-dot lost its
-            // tunnel entry, so the profile's tunnel — Tor mode and its exit
-            // countries included — is reached from the app's own menu.
-            SheetAction(R.string.tunnel_mode) {
-                menuApp = null
-                TunnelActivity.start(context, userId)
-            }
-            // Per-profile language & region (2026-12-08): the locale ring of the
-            // cascade — same file the map picks write (spoof.json).
-            SheetAction(R.string.locale_section) {
-                menuApp = null
-                LocaleActivity.start(context, userId)
-            }
-            SheetAction(R.string.app_shortcut) {
-                menuApp = null
-                try {
-                    ShortcutUtil.createShortcut(context, userId, app)
-                } catch (e: Exception) {
-                    Log.e("AppsPage", "createShortcut: ${e.message}")
-                }
-            }
-            SheetAction(R.string.app_remove) {
-                menuApp = null
-                if (app.isXpModule) {
-                    toast(R.string.uninstall_module_toast)
-                } else {
-                    confirm = ConfirmAction.Remove(app)
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-        }
-    }
+    // The per-app action list is the corner DropdownMenu on the grid cell now
+    // (2026-12-11, user ask); the location/language/tunnel entries moved into
+    // AppSettingsActivity. Clear-data lives there too, hence no Clear action.
 
     val action = confirm
     if (action != null) {
         val (titleRes, hintRes) =
                 when (action) {
                     is ConfirmAction.Remove -> R.string.uninstall_app to R.string.uninstall_app_hint
-                    is ConfirmAction.Clear -> R.string.app_clear to R.string.app_clear_hint
                     is ConfirmAction.Stop -> R.string.app_stop to R.string.app_stop_hint
                 }
         AlertDialog(
@@ -1274,16 +1203,6 @@ private fun AppsPage(
                                         onLoadingStart()
                                         scope.launch(Dispatchers.IO) {
                                                 repo.unInstall(
-                                                        action.app.packageName,
-                                                        userId,
-                                                        resultLive,
-                                                )
-                                        }
-                                    }
-                                    is ConfirmAction.Clear -> {
-                                        onLoadingStart()
-                                        scope.launch(Dispatchers.IO) {
-                                                repo.clearApkData(
                                                         action.app.packageName,
                                                         userId,
                                                         resultLive,
@@ -1325,29 +1244,7 @@ private fun AppsPage(
 
 private sealed class ConfirmAction(val app: AppInfo) {
     class Remove(app: AppInfo) : ConfirmAction(app)
-    class Clear(app: AppInfo) : ConfirmAction(app)
     class Stop(app: AppInfo) : ConfirmAction(app)
-}
-
-@Composable
-private fun SheetAction(@StringRes labelRes: Int, onClick: () -> Unit) {
-    // Plain clickable row instead of TextButton: the button's enforced 48dp
-    // touch height + default padding left big empty bands around every label
-    // (user: "yazıların yukarısı aşağısı boş arka plan", 2026-11-22) and the
-    // whole sheet read as floating text. The row itself is the hit target.
-    Row(
-            modifier =
-                    Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onClick)
-                            .padding(horizontal = 24.dp, vertical = 11.dp),
-    ) {
-        Text(
-                stringResource(labelRes),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-        )
-    }
 }
 
 /** Universal "this process is alive" green — deliberately NOT a palette role. */

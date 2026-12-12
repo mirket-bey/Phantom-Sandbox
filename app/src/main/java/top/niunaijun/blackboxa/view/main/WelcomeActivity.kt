@@ -16,6 +16,7 @@ import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.ui.theme.PhantomTheme
 import top.niunaijun.blackboxa.util.InjectionUtil
 import top.niunaijun.blackboxa.view.list.ListViewModel
+import top.niunaijun.blackboxa.view.setup.SetupActivity
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -79,7 +80,10 @@ class WelcomeActivity : AppCompatActivity() {
 
     private fun doJump() {
         if (isFinishing) return
-        MainActivity.start(this)
+        // First-run gate (2026-12-11, user ask): a fresh install stops at the
+        // setup wizard until the user completes or skips it once.
+        if (SetupActivity.isConfigured(this)) MainActivity.start(this)
+        else SetupActivity.start(this)
         finish()
     }
 

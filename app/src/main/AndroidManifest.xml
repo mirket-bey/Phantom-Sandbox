@@ -27,6 +27,12 @@
         <activity
             android:name=".view.fake.FollowMyLocationOverlay"
             android:exported="false" />
+        <activity
+            android:name=".view.app.AppSettingsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".view.setup.SetupActivity"
+            android:exported="false" />
         <activity android:name=".view.setting.SettingActivity" />
         <activity
                 android:name=".view.appearance.AppearanceActivity"

@@ -183,4 +183,24 @@
     <string name="setup_body">Battery optimization can stop the sandbox core in the background — an active Tor tunnel or fake location would die silently with it. Allow it below. On MIUI, also turn on Autostart for Phantom Sandbox in the Security Center app.</string>
     <string name="setup_battery">Ignore battery optimization</string>
     <string name="setup_later">Not now</string>
+
+    <!-- Per-app settings hub (2026-12-11 corner-menu slim-down) -->
+    <string name="app_settings">App settings</string>
+    <string name="app_settings_header">What this app inherits from you. Each row shows which ring answers right now — app override beats the profile, the profile beats the system default.</string>
+    <string name="loc_own_map">Own location (choose on map)</string>
+    <string name="loc_follow_default_choice">Follow the default location</string>
+    <string name="loc_summary_own">Own location (picked on the map)</string>
+    <string name="loc_summary_default">Follows the default location</string>
+    <string name="locale_profile_choice">Profile choice</string>
+    <string name="locale_system_default">System default</string>
+    <string name="app_clear_summary">Wipes this app\'s data inside the sandbox</string>
+
+    <!-- First-run wizard (2026-12-11) -->
+    <string name="wizard_welcome">Welcome</string>
+    <string name="wizard_intro">Set the basics now — everything can be changed later in Settings.</string>
+    <string name="wizard_theme">Theme</string>
+    <string name="wizard_no_tunnel_hint">A custom proxy URL can be set later under User defaults.</string>
+    <string name="wizard_url_error">Not a valid SOCKS5/HTTP proxy URL</string>
+    <string name="wizard_done">Get started</string>
+    <string name="wizard_skip">Skip</string>
 </resources>
